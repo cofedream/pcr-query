@@ -2,7 +2,8 @@
 '''clan.store 存储地基的行为测试。
 
 只通过构造参数与公开方法观察行为；每个用例用 tmp_path 建库，绝不碰 ~/.hoshino。
-表里没有写入接口之前，测试用原生 SQL 摆出「库里已有数据」的现场。
+摆出现场（预置数据、旧主键旧表）时，写入走 upsert_page / set_meta，
+需要绕过写入接口才能造出的状态（缺元信息的行、旧表结构）才用原生 SQL。
 '''
 import os
 import sqlite3
@@ -374,7 +375,7 @@ def test_search_matches_substring_and_orders_by_rank(tmp_path):
     ]
 
 
-def test_search_only_matches_the_clan_name_not_the_leader(tmp_path):
+def test_search_only_matches_the_clan_name_not_the_leader_name(tmp_path):
     """会长名不参与匹配；命中行的会长名照常返回。"""
     store = _new_store(tmp_path)
     _seed_current_scope(store, [
