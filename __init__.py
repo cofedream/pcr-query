@@ -12,12 +12,15 @@ sessdata 填**原始值**（不要自己 urlencode，编码由 bili_api 负责�
 import asyncio
 import json
 import os
+import random
 import time
 
+import hoshino
 from hoshino import Service, priv
 
 from .clan import bili_api
 from .clan.bili_api import ClanApiError
+from .clan.notify import first_superuser
 from .clan.store import ClanIndexStore
 
 sv_help = '''
@@ -79,6 +82,23 @@ def load_clan_config():
         'hour': _int_in_range(raw.get('hour'), DEFAULT_HOUR, 0, 23),
         'minute': _int_in_range(raw.get('minute'), DEFAULT_MINUTE, 0, 59),
     }
+
+
+async def _notify_admin(text):
+    '''私聊超管列表里的第一个 QQ；没超管 / 没 bot / 发送失败都只记日志。'''
+    qq = first_superuser(getattr(hoshino.config, 'SUPERUSERS', None))
+    if qq is None:
+        sv.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
+        return
+    try:
+        self_ids = list(hoshino.get_self_ids())
+        if not self_ids:
+            sv.logger.warning(f'没有已连接的 bot 账号，无法私聊超管 {qq}：{text}')
+            return
+        await hoshino.get_bot().send_private_msg(
+            self_id=random.choice(self_ids), user_id=qq, message=text)
+    except Exception as e:  # 私聊失败不能影响刷新流程
+        sv.logger.warning(f'私聊管理员失败：{type(e).__name__} {e}')
 
 
 async def _fetch_page(sessdata, battle_id, ranking_time, page):
@@ -185,6 +205,7 @@ async def refresh_clan_index():
                     text = ('SESSDATA 已过期，公会总表停止更新，'
                             '请更新 config.json 里的 clan_index.sessdata')
                     sv.logger.error(text)
+                    await _notify_admin(text)
                     return f'刷新失败：{text}'
                 sv.logger.error(f'公会总表刷新失败：{e}')
                 return f'刷新失败：接口返回 {e.code} {e.message}'
@@ -236,3 +257,13 @@ async def refresh_clan_index_cmd(bot, ev):
     task = asyncio.create_task(_refresh_and_report(bot, ev))
     _bg_tasks.add(task)
     task.add_done_callback(_bg_tasks.discard)
+
+
+
+# 日更：hour / minute 在启动时从 config.json 读取（改动后需重启才生效）
+_cron = load_clan_config()
+
+
+@sv.scheduled_job('cron', hour=_cron['hour'], minute=_cron['minute'])
+async def refresh_clan_index_scheduled():
+    await refresh_clan_index()
