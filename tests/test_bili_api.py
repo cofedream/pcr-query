@@ -315,3 +315,22 @@ class TestOfficialSearchWrappers:
 
         assert bili_api.search_clan_by_rank(SESSDATA_RAW, '220') == []
         assert query_of(fake.calls[0]['url'])['rank'] == '220'
+
+
+class TestDependencyBoundary:
+    def test_module_imports_only_requests_and_stdlib(self):
+        '''模块要能脱离 bot 单独跑：不得 import hoshino / nonebot / 相对模块。'''
+        import ast
+        import pathlib
+
+        source = pathlib.Path(bili_api.__file__).read_text(encoding='utf-8')
+        roots = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                roots.update(alias.name.split('.')[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                assert node.level == 0, '不允许相对 import'
+                assert node.module, '不允许无模块名的 import'
+                roots.add(node.module.split('.')[0])
+
+        assert roots <= {'hashlib', 'time', 'urllib', 'uuid', 'requests'}
