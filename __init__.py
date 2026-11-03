@@ -258,3 +258,12 @@ async def refresh_clan_index_cmd(bot, ev):
     _bg_tasks.add(task)
     task.add_done_callback(_bg_tasks.discard)
 
+
+
+# 日更：hour / minute 在启动时从 config.json 读取（改动后需重启才生效）
+_cron = load_clan_config()
+
+
+@sv.scheduled_job('cron', hour=_cron['hour'], minute=_cron['minute'])
+async def refresh_clan_index_scheduled():
+    await refresh_clan_index()
