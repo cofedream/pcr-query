@@ -15,8 +15,10 @@ from . import device
 
 DEFAULT_STATE_DIR = expanduser('~/.hoshino/pcr_query')
 
-# 仓库里带的版本号文件。它是「内置默认版本」的来源，缺了这个文件才用下面的常量
-# （版本号被服务端判定过期后，新版本会写进状态目录里的那份，不动仓库里这份）。
+# 仓库里带的版本号文件：它是随包发布的**种子**版本号，不是运行时状态（运行时状态
+# 全在状态目录 ~/.hoshino/pcr_query/ 下，见 DEFAULT_STATE_DIR）。它是「内置默认版本」
+# 的来源，缺了这个文件才用下面的常量（版本号被服务端判定过期后，新版本会写进状态
+# 目录里的那份，不动仓库里这份）。
 _BUNDLED_VERSION_FILE = join(dirname(abspath(__file__)), 'version.txt')
 FALLBACK_VERSION = '11.7.2'
 

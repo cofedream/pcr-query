@@ -27,7 +27,7 @@ from .clan.bili_api import ClanApiError
 from .clan.store import ClanIndexStore
 from .game import make_captcha_verifier, make_client
 from .game.captcha import ValidateSlot, parse_validate
-from .game.config import load_game_config
+from .game.config import DEFAULT_CONFIG_PATH, load_game_config
 from .profile.text import generate_profile_text
 
 sv_help = '''
@@ -47,9 +47,6 @@ FETCH_RETRIES = 3
 REFRESH_HOUR = 5
 REFRESH_MINUTE = 10
 
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                           'config.json')
-
 _lock = asyncio.Lock()
 _refreshing = False
 _bg_tasks = set()  # 保住后台任务的强引用，避免被 GC 掉
@@ -57,10 +54,10 @@ _bg_tasks = set()  # 保住后台任务的强引用，避免被 GC 掉
 
 def _read_config():
     '''读取插件目录下的 config.json；文件缺失或损坏时返回空 dict。'''
-    if not os.path.exists(CONFIG_PATH):
+    if not os.path.exists(DEFAULT_CONFIG_PATH):
         return {}
     try:
-        with open(CONFIG_PATH, encoding='utf-8') as fp:
+        with open(DEFAULT_CONFIG_PATH, encoding='utf-8') as fp:
             data = json.load(fp)
         return data if isinstance(data, dict) else {}
     except Exception as e:
@@ -104,21 +101,39 @@ def _as_rank(text):
         return None
 
 
-async def _notify_admin(text):
-    '''私聊超管列表里的第一个 QQ；没超管 / 没 bot / 发送失败都只记日志。'''
-    qq = next(iter(getattr(hoshino.config, 'SUPERUSERS', None) or ()), None)
-    if qq is None:
-        sv.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
-        return
+async def _send_private(qqs, text):
+    '''逐个私聊给定的 QQ，返**成功发出去的条数**（0 = 没人收得到）。
+
+    单个失败不影响其他；没有已连接的 bot 只记一条日志、一条都不发。
+    '''
+    qqs = list(qqs)
     try:
         self_ids = list(hoshino.get_self_ids())
-        if not self_ids:
-            sv.logger.warning(f'没有已连接的 bot 账号，无法私聊超管 {qq}：{text}')
-            return
-        await hoshino.get_bot().send_private_msg(
-            self_id=random.choice(self_ids), user_id=qq, message=text)
-    except Exception as e:  # 私聊失败不能影响刷新流程
-        sv.logger.warning(f'私聊管理员失败：{type(e).__name__} {e}')
+    except Exception as e:  # 取不到 bot 账号也不能影响刷新 / 过码流程
+        sv.logger.warning(f'取已连接的 bot 账号失败，无法私聊：{type(e).__name__} {e}')
+        return 0
+    if not self_ids:
+        sv.logger.warning(f'没有已连接的 bot 账号，无法私聊 {qqs}：{text}')
+        return 0
+    self_id = random.choice(self_ids)
+    sent = 0
+    for qq in qqs:
+        try:
+            await hoshino.get_bot().send_private_msg(
+                self_id=self_id, user_id=qq, message=text)
+            sent += 1
+        except Exception as e:  # 单个超管私聊失败不能影响其他
+            sv.logger.warning(f'私聊 {qq} 失败：{type(e).__name__} {e}')
+    return sent
+
+
+async def _notify_admin(text):
+    '''私聊超管列表里的第一个 QQ；没超管 / 没 bot / 发送失败都只记日志。'''
+    qqs = list(getattr(hoshino.config, 'SUPERUSERS', None) or ())[:1]
+    if not qqs:
+        sv.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
+        return
+    await _send_private(qqs, text)
 
 
 async def _fetch_page(sessdata, battle_id, ranking_time, page):
@@ -349,8 +364,7 @@ async def refresh_clan_index_scheduled():
 # ---------------------------------------------------------------------------
 
 detail_help = '''
-[详细查询 <uid>] 查询账号详细状态（文字版：昵称 / 等级 / 战力）
-[详细查询图 <uid>] 同上（图片版还没迁进来，先用文字版顶上）
+[详细查询 <uid>] 查询账号详细状态（文字版，含深域 / 公主骑士）
 [pcrval <validate>] 超管：回填二次验证结果
 '''.strip()
 
@@ -374,43 +388,16 @@ _captcha_slot = ValidateSlot()
 async def _notify_superusers(text):
     '''私聊所有超管，返**成功发出去的条数**（0 = 没人收得到）。
 
-    逐个发，单个失败不影响其他；没超管 / 没已连接的 bot / 全部失败都只记日志。
     过码链靠这个返回值决定要不要等回填：0 就不要等了，没人能回。
     '''
     qqs = list(getattr(hoshino.config, 'SUPERUSERS', None) or ())
     if not qqs:
         sv_detail.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
         return 0
-    self_ids = list(hoshino.get_self_ids())
-    if not self_ids:
-        sv_detail.logger.warning(f'没有已连接的 bot 账号，无法私聊超管：{text}')
-        return 0
-    self_id = random.choice(self_ids)
-    sent = 0
-    for qq in qqs:
-        try:
-            await hoshino.get_bot().send_private_msg(
-                self_id=self_id, user_id=qq, message=text)
-            sent += 1
-        except Exception as e:  # 单个超管私聊失败不能影响其他
-            sv_detail.logger.warning(f'私聊超管 {qq} 失败：{type(e).__name__} {e}')
-    return sent
+    return await _send_private(qqs, text)
 
 
-def _is_api_error(exc):
-    '''判断是不是游戏接口抛的 ApiException。
-
-    ApiException 住在要第三方依赖的 game.pcrclient 里，所以延迟取、并兜住取不到
-    的情况：缺依赖时插件照样加载，这里把 ImportError 当普通异常处理。
-    '''
-    try:
-        from .game import ApiException
-    except Exception:
-        return False
-    return isinstance(exc, ApiException)
-
-
-def _detail_client_for(cfg):
+def _ensure_client(cfg):
     '''按当前配置取客户端；凭据改过就重建，改完 config.json 的下一条查询即生效。'''
     global _detail_client, _detail_key
     key = (cfg['account'], cfg['password'], cfg['platform'], cfg['channel'])
@@ -425,14 +412,14 @@ def _detail_client_for(cfg):
     return _detail_client
 
 
-async def _fetch_profile(cfg, uid):
+async def _fetch_profile(cfg, viewer_id):
     '''未登录则先登录，然后取一份 get_profile；全局串行化。'''
     async with _detail_lock:
-        client = _detail_client_for(cfg)
+        client = _ensure_client(cfg)
         while client.shouldLogin:
             await client.login()
         return await client.callapi('/profile/get_profile',
-                                    {'target_viewer_id': int(uid)})
+                                    {'target_viewer_id': int(viewer_id)})
 
 
 @sv_detail.on_rex(r'^详细查询(图)? ?(\d{13})?$')
@@ -444,9 +431,9 @@ async def query_profile(bot, ev):
     '''
     match = ev['match']
     want_image = match.group(1) is not None
-    uid = match.group(2)
+    viewer_id = match.group(2)
 
-    if uid is None:
+    if viewer_id is None:
         await bot.finish(ev, USAGE)
 
     cfg = load_game_config(warn=sv_detail.logger.warning)
@@ -458,16 +445,21 @@ async def query_profile(bot, ev):
         await bot.finish(ev, VALIDATING, at_sender=True)
 
     try:
-        data = await _fetch_profile(cfg, uid)
+        data = await _fetch_profile(cfg, viewer_id)
     except Exception as e:
-        if _is_api_error(e):
-            sv_detail.logger.warning(f'详细查询 {uid} 接口报错：{e}')
+        try:
+            from .game import ApiException
+        except ImportError:  # 缺 msgpack 等依赖时取不到，当普通异常处理
+            ApiException = None
+        if ApiException is not None and isinstance(e, ApiException):
+            sv_detail.logger.warning(f'详细查询 {viewer_id} 接口报错：{e}')
             await bot.finish(ev, f'查询出错，{e}', at_sender=True)
-        sv_detail.logger.exception(f'详细查询 {uid} 失败：{type(e).__name__} {e}')
+        sv_detail.logger.exception(
+            f'详细查询 {viewer_id} 失败：{type(e).__name__} {e}')
         await bot.finish(ev, f'查询出错，{type(e).__name__} {e}', at_sender=True)
 
     body = generate_profile_text(data)
-    msg = f'{IMAGE_FALLBACK}\n{body}' if want_image else f'\n{body}'
+    msg = f'\n{IMAGE_FALLBACK}\n{body}' if want_image else f'\n{body}'
     # 查询成功不 @ 查询人，只有出错才提醒
     await bot.finish(ev, msg)
 

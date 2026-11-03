@@ -23,3 +23,9 @@
 - [ ] 新依赖补齐，配置示例文件同步加上 `game` 段（凭据留空）
 
 ## Comments
+
+评审（Standards + Spec 双轴）后改的只有这三点：
+
+- SDK 登录由「失败就无限重试、每次都私聊超管」改成**最多 3 次、失败只通知一次**（带最后一次的错误），否则「登录失败给出可读原因」无解。
+- 入口的 `_detail_client_for` 改名为 `_ensure_client`（它是建 / 重建，不只是查找）；`_is_api_error` 删掉，直接在归错分支 `isinstance(e, game.ApiException)`（延迟导入 + 兜住 ImportError）。
+- 外部依赖与隔离：`DEFAULT_PLATFORM` / `DEFAULT_CHANNEL` 改为从 `game/config.py` 取（默认值只能有一个出处），插件入口的配置路径也改用 `game/config.py` 的 `DEFAULT_CONFIG_PATH`（两个读取器仍然分开），私聊控制收进 `_send_private`；`game/version.txt` 加注释说明它是随包发的种子，不是运行时状态。

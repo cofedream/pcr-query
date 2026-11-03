@@ -137,20 +137,29 @@ Branch: feat/migrate-detail-query
 - 登录日志只打掩码（`_mask`）；密码、`access_key`、请求体一律不进日志。
 - `challenge` / `gt` / `gt_user_id` 可以进日志（无害）；`validate` 不进日志。
 
+### 有意的行为差异（实现时确认）
+
+以下几处与旧实现不同，都是实现时确认下来、**有意**保留的差异：
+
+1. **登录失败最多试 3 次、只通知一次**：旧实现 `while True` 无限重试、每次都私聊超管，凭据填错时一次查询就永久挂死。「登录失败给出可读原因」与无限循环天然互斥（永远等不到最后一个错误），所以改成 3 次封顶，失败时把**最后一次**的错误通知超管一次，再抛给当次查询。
+2. **昵称与签名里的换行折成空格**：一个账号不能靠昵称 / 签名里的换行把整条消息的排版拆掉。
+3. **`princess_knight_rank_total_exp` 非数字按 0 处理**：旧实现会抛异常，现在与「字段缺失」一样降级成最低档，不让一个脏字段搞挂整次查询。
+4. **响应不是 dict 时渲染 `查询数据格式异常`**：旧实现直接抛 `TypeError`，现在同样不抛异常，给一句可读的降级文案。
+5. **`SUPERUSERS` 为空时过码立刻失败（可读报错）**：不会挂在原地等一个没人能发的 validate。这是「不卡住登录流程」的读法：卡住的反义词是立刻失败，不是无限等待。
+
 ## Testing Decisions
 
 **什么算好测试**
 
 - 只断言外部行为：给定一份 `get_profile` 响应与注入的名字解析，断言产出的文本。
 - 零网络、零 bot、零真实状态文件。
-- `game/` 与过码链**不写自动化测试**（网络 + 风控 + 第三方打码，注入成本高于价值），交 import 冒烟 + 真机验证。
+- 初稿的决定是「`game/` 与过码链**不写自动化测试**，交 import 冒烟 + 真机验证」。实现时发现注入比预想的便宜：`game/` 侧的外部依赖本来就得为「脱离 bot 单独跑」做成注入参数，测试只是把这些参数换成桩。于是这条决定被**推翻**：`game/` 现在有自动化测试（配置回退、状态目录与版本号、客户端接线与 `ApiException` 延迟暴露、过码链三段），注入的接缝是 `fetch`（打码队列 HTTP）、`sleep`（轮询与排队等待）、`clock`（等回填的超时判断）、`solver`（自动过码）、`path` / `state_dir`（配置文件与状态目录位置）、`warn`（配置回退的 warning）。不注入就没有测试可写：真打码队列、真 10 分钟等待、真家目录状态文件都不能进 CI。
 
 **接缝**
 
 1. `profile.text.generate_profile_text(data, name_of=…, filt=…)`——纯函数，参数注入，pytest 不需要 hoshino。
 2. `profile.rank.query_knight_exp_rank(exp)`——纯函数，读随模块一起迁入的经验表。
-
-不新增第三个接缝。
+3. `game.make_client(..., state_dir=…, notify=…, captcha_verifier=…)` 与 `game.captcha` 的 `fetch` / `sleep` / `clock` / `solver` 注入（见上一条），以及 `game.config.load_game_config(path=…, warn=…)`。
 
 **fixture**
 

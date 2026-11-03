@@ -20,11 +20,11 @@
 没装依赖时插件照样加载、查公会照常可用，只有真去查账号详情才会报缺依赖。
 '''
 from . import captcha, state
+from .config import DEFAULT_CHANNEL, DEFAULT_PLATFORM
 
 DEFAULT_STATE_DIR = state.DEFAULT_STATE_DIR
 DEFAULT_VERSION = state.DEFAULT_VERSION
-DEFAULT_PLATFORM = 2  # 2 = Android
-DEFAULT_CHANNEL = 1   # 1 = B 站官服
+# DEFAULT_PLATFORM / DEFAULT_CHANNEL 由 config.py 管（默认值的唯一出处）
 
 __all__ = ['make_client', 'make_captcha_verifier', 'ApiException',
            'DEFAULT_STATE_DIR', 'DEFAULT_VERSION', 'DEFAULT_PLATFORM',

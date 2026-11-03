@@ -49,7 +49,7 @@ async def _notify(message):
     print(f'pcr_query: {message}')
 
 
-async def fetch_profile(uid, config_path=DEFAULT_CONFIG_PATH):
+async def fetch_profile(viewer_id, config_path=DEFAULT_CONFIG_PATH):
     '''登录（未登录时） -> 调一次 /profile/get_profile -> 返回响应字典。'''
     cfg = load_game_config(config_path, warn=print)
     if not cfg['configured']:
@@ -60,7 +60,7 @@ async def fetch_profile(uid, config_path=DEFAULT_CONFIG_PATH):
     while client.shouldLogin:
         await client.login()
     return await client.callapi('/profile/get_profile',
-                                {'target_viewer_id': int(uid)})
+                                {'target_viewer_id': int(viewer_id)})
 
 
 def write_fixture(data, path=FIXTURE_PATH):
@@ -78,8 +78,8 @@ def main(argv):
         _usage()
         return 2
 
-    uid = args[0]
-    data = asyncio.run(fetch_profile(uid))
+    viewer_id = args[0]
+    data = asyncio.run(fetch_profile(viewer_id))
     path = write_fixture(data)
     print(f'已写入 {path}')
 

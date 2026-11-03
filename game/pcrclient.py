@@ -108,17 +108,17 @@ class bsdkclient:
         '''走一遍 SDK 登录。
 
         旧实现是「失败就无限重试」，且每次都私聊超管：群里一次查询会因此永久挂死
-        （凭据填错时尤其明显）。这里改成最多试 3 次，然后带着可读原因抛给当次查询。
+        （凭据填错时尤其明显）。这里改成最多试 3 次，失败只通知一次（带最后一次的
+        原因），然后带着可读原因抛给当次查询。
         '''
         resp = {}
         for _ in range(3):
             resp = await login(self.account, self.pwd, self.captchaVerifier)
             if resp.get('code') == 0:
                 return resp['uid'], resp['access_key']
-            await self.errlogger(resp.get('message'))
-        raise ApiException(
-            f"登录失败：{resp.get('message')}（code={resp.get('code')}）",
-            resp.get('code'))
+        message = f"登录失败：{resp.get('message')}（code={resp.get('code')}）"
+        await self.errlogger(message)
+        raise ApiException(message, resp.get('code'))
         
     
 class pcrclient:

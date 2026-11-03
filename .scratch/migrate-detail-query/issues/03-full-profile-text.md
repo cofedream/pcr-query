@@ -18,3 +18,8 @@
 - [ ] 测试只 import 排版与换算模块，不 import 插件入口、不联网、不启动 bot、不写真实状态文件；仓库根目录 `python -m pytest` 全绿
 
 ## Comments
+
+评审（Standards + Spec 双轴）后改的只有这两点：
+
+- 与旧实现的三处文本层偏差登记进 spec 的「有意的行为差异」：昵称 / 签名里的换行折成空格（不让一个账号搞乱排版），`princess_knight_rank_total_exp` 非数字按 0（不让脏字段搞挂查询），响应不是 dict 时渲染 `查询数据格式异常`。
+- `viewer_id` 命名：入口的取数函数与抓 fixture 脚本里，参数与局部变量由 `uid` 改为 `viewer_id`（它指的是账号号）；对用户可见的 `用法：详细查询 <13位uid>` 与帮助里的 `<uid>` **不动**，那是 spec 规定的措辞。
