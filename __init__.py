@@ -2,14 +2,18 @@
 '''查公会：自建一份「公会总表」缓存，本地做子串搜索。
 
 游戏内接口只做名字前缀匹配、官方工具箱只做精确全名匹配，都搜不到片段
-（例如「事务所」搜不到「807事务所」），所以这里每天把全服会战榜单落库，
-再用 SQLite LIKE 做本地搜索。
+（例如「事务所」搜不到「807事务所」），所以这里在会战期间把全服会战榜单
+落库，再用 SQLite LIKE 做本地搜索。
+
+调度不全年跑：只在会战窗口内（本月倒数第六天 ~ 次月 11 日）每天 05:10
+抓一次，窗口的来历见 clan/window.py。
 
 配置见插件目录下的 config.json：
-    "clan_index": {"sessdata": "...", "hour": 6, "minute": 10}
+    "clan_index": {"sessdata": "..."}
 sessdata 填**原始值**（不要自己 urlencode，编码由 bili_api 负责）。
 '''
 import asyncio
+import datetime
 import json
 import os
 import random
@@ -18,7 +22,7 @@ import time
 import hoshino
 from hoshino import Service, priv
 
-from .clan import bili_api
+from .clan import bili_api, window
 from .clan.bili_api import ClanApiError
 from .clan.store import ClanIndexStore
 
@@ -35,8 +39,9 @@ store = ClanIndexStore()
 MAX_HITS = 20
 PAGE_INTERVAL = 0.25  # 翻页限速，约 300 页 / 2 分钟
 FETCH_RETRIES = 3
-DEFAULT_HOUR = 6
-DEFAULT_MINUTE = 10
+# 会战期间每天这个时刻抓一次：官方 05:00 生成日快照，留 10 分钟等它落地
+REFRESH_HOUR = 5
+REFRESH_MINUTE = 10
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            'config.json')
@@ -60,16 +65,8 @@ def _read_config():
         return {}
 
 
-def _int_in_range(value, default, low, high):
-    try:
-        value = int(str(value).strip())
-    except (TypeError, ValueError):
-        return default
-    return value if low <= value <= high else default
-
-
 def load_clan_config():
-    '''只暴露 sessdata / hour / minute，非法值回退默认。'''
+    '''只暴露 sessdata；不是字符串时回退空串。'''
     cfg = _read_config()
     raw = cfg.get('clan_index') if isinstance(cfg, dict) else None
     if not isinstance(raw, dict):
@@ -77,11 +74,12 @@ def load_clan_config():
     sessdata = raw.get('sessdata')
     if not isinstance(sessdata, str):
         sessdata = ''
-    return {
-        'sessdata': sessdata.strip(),
-        'hour': _int_in_range(raw.get('hour'), DEFAULT_HOUR, 0, 23),
-        'minute': _int_in_range(raw.get('minute'), DEFAULT_MINUTE, 0, 59),
-    }
+    return {'sessdata': sessdata.strip()}
+
+
+def _today():
+    '''调度与 updated_at 都按服务器本地时区算，两边不能各用一套。'''
+    return datetime.datetime.now().date()
 
 
 def _format_row(index, row):
@@ -199,7 +197,7 @@ async def _refresh_from_api(sessdata):
 
 
 async def refresh_clan_index():
-    '''执行一次日更；返回给用户/日志看的一句话。'''
+    '''执行一次刷新；返回给用户/日志看的一句话。'''
     global _refreshing
 
     if _refreshing:
@@ -305,10 +303,12 @@ async def refresh_clan_index_cmd(bot, ev):
     task.add_done_callback(_bg_tasks.discard)
 
 
-# 日更：hour / minute 在启动时从 config.json 读取（改动后需重启才生效）
-_cron = load_clan_config()
-
-
-@sv.scheduled_job('cron', hour=_cron['hour'], minute=_cron['minute'])
+# 会战期间日更：只在会战窗口内抓，窗口外一个请求都不发。
+# 时刻固定 05:10（config 里不再有 hour / minute），窗口的来历见 clan/window.py。
+@sv.scheduled_job('cron', hour=REFRESH_HOUR, minute=REFRESH_MINUTE)
 async def refresh_clan_index_scheduled():
+    today = _today()
+    if not window.in_battle_window(today):
+        sv.logger.info(f'{today} 不在会战窗口内，跳过公会总表刷新')
+        return
     await refresh_clan_index()
