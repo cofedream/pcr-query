@@ -5,6 +5,8 @@ make_client 会 import pcrclient，而 pcrclient 要 msgpack / pycryptodome /
 python-dateutil；仓库默认的跑法只带 pytest 与 requests，所以缺依赖时整份跳过。
 这几条用例都不联网：make_client 只做本地准备，登录要等第一次 login()。
 '''
+import asyncio
+
 import pytest
 
 pytest.importorskip('msgpack')
@@ -52,3 +54,22 @@ def test_make_client_passes_credentials_through(tmp_path):
 
 def test_api_exception_is_exposed_without_importing_pcrclient(tmp_path):
     assert game.ApiException is ApiException
+
+
+def test_captcha_failure_becomes_an_api_exception(tmp_path):
+    '''过码失败必须变成 ApiException。
+
+    pcrclient 对 ApiException 原样上抛，对其它异常则当成「重登再试」：如果过码
+    超时以普通异常逃出去，一次超时会被重试 5 次、白等 50 分钟。
+    '''
+    async def nobody(text):
+        return 0  # 没有超管收得到链接
+
+    class NoSolve:
+        async def solve(self, gt, challenge, gt_user_id):
+            return None
+
+    verifier = game.make_captcha_verifier(nobody, solver=NoSolve())
+
+    with pytest.raises(ApiException):
+        asyncio.run(verifier('gt', 'challenge', 'userid'))

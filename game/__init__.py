@@ -9,7 +9,8 @@
     配置从哪来 → config.json 的 game 段（game/config.py）
     状态写哪去 → ~/.hoshino/pcr_query/（game/state.py）
     出事通知谁 → notify 回调（入口私聊 SUPERUSERS）
-    验证码怎么解 → captcha_verifier 回调（本 ticket 只有占位实现）
+    验证码怎么解 → make_captcha_verifier 组出来的回调（game/captcha.py：
+                   自动过码 → 私聊超管要 validate → 等 /pcrval 回填）
 
 本包**不 import hoshino / nonebot**：账号密码由入口读出来传进来，通知与过码
 都是回调，所以它能脱离 bot 单独跑（自检脚本、抓 fixture 都用得上）。
@@ -18,30 +19,45 @@
 缺任何一个插件都起不来。所以 ApiException 与 make_client 都走延迟导入 ——
 没装依赖时插件照样加载、查公会照常可用，只有真去查账号详情才会报缺依赖。
 '''
-from . import state
+from . import captcha, state
 
 DEFAULT_STATE_DIR = state.DEFAULT_STATE_DIR
 DEFAULT_VERSION = state.DEFAULT_VERSION
 DEFAULT_PLATFORM = 2  # 2 = Android
 DEFAULT_CHANNEL = 1   # 1 = B 站官服
 
-__all__ = ['make_client', 'ApiException', 'DEFAULT_STATE_DIR',
-           'DEFAULT_VERSION', 'DEFAULT_PLATFORM', 'DEFAULT_CHANNEL']
+__all__ = ['make_client', 'make_captcha_verifier', 'ApiException',
+           'DEFAULT_STATE_DIR', 'DEFAULT_VERSION', 'DEFAULT_PLATFORM',
+           'DEFAULT_CHANNEL']
 
 
 async def _default_notify(message):
-    '''入口没注入通知回调时（自检脚本），登录错误只打到标准输出。'''
+    '''入口没注入通知回调时（自检脚本），登录错误只打到标准输出。
+
+    不返回条数，所以过码链会把它当成「没人收到」：宁可干净地失败，也不让
+    没人能回填的登录在后台空等 10 分钟。
+    '''
     print(f'pcr_query: {message}')
 
 
-async def placeholder_captcha_verifier(gt, challenge, gt_user_id):
-    '''二次验证的占位实现：本 ticket 撞上过码就干净地失败。
+def make_captcha_verifier(notify, slot=None, solver=None, log=None):
+    '''构造二次验证的过码回调：自动过码 → 私聊超管 → 等 /pcrval 回填。
 
-    TODO(ticket 02)：整份替换成「自动过码 → 在线链接私聊超管 → /pcrval 回填」。
-    外面只通过 make_client 的 captcha_verifier 参数传回调，别处不要直接引用它。
+    slot 由入口持有：同一个对象既用于「等码期间新查询立刻失败」的判断，也用
+    于 /pcrval 的回填。notify 需返回成功发出的条数（0 = 没人收得到）。
     '''
-    from .pcrclient import ApiException  # 延迟导入，见模块头
-    raise ApiException('这个账号需要二次验证，本插件还没接上过码（下一步才做）', -1)
+    verifier = captcha.CaptchaVerifier(notify, slot, solver=solver, log=log)
+
+    async def callback(gt, challenge, gt_user_id):
+        try:
+            return await verifier(gt, challenge, gt_user_id)
+        except captcha.CaptchaError as e:
+            # pcrclient 只把 ApiException 原样上抛，别的异常会被当成「重登再试」：
+            # 于是「等验证码超时」会被重试 5 次、白等 50 分钟。
+            from .pcrclient import ApiException  # 延迟导入，见模块头
+            raise ApiException(f'二次验证未通过：{e}', -1)
+
+    return callback
 
 
 def make_client(account, password, platform=DEFAULT_PLATFORM,
@@ -57,6 +73,7 @@ def make_client(account, password, platform=DEFAULT_PLATFORM,
     paths = state.prepare(state_dir)
     client_module.configure(paths)
 
+    notify = notify or _default_notify
     bsdk = client_module.bsdkclient(
         {
             'account': account,
@@ -64,8 +81,8 @@ def make_client(account, password, platform=DEFAULT_PLATFORM,
             'platform': platform,
             'channel': channel,
         },
-        captcha_verifier or placeholder_captcha_verifier,
-        notify or _default_notify,
+        captcha_verifier or make_captcha_verifier(notify),
+        notify,
     )
     return client_module.pcrclient(bsdk)
 
