@@ -1,0 +1,8 @@
+{
+    "clan_index": {
+        "_comment": "sessdata 填 SESSDATA 原始值（不要自己 urlencode，本插件负责编码）：浏览器登录 https://game.bilibili.com/tool/pcr/ 后从 Cookie 复制；留空则不同步公会总表",
+        "sessdata": "",
+        "hour": 6,
+        "minute": 10
+    }
+}
