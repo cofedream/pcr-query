@@ -199,3 +199,144 @@ def test_legacy_primary_key_table_is_rebuilt(tmp_path):
     finally:
         conn.close()
     assert rows == 2  # 旧表的行没有搬过来，只留下重建后的两行
+
+
+# ---------- 写入 ----------
+
+def test_upsert_page_skips_rows_without_rank_or_clan_name(tmp_path):
+    """整页写入跳过缺名次 / 缺公会名的行，返回值就是实际写入行数。"""
+    store = _new_store(tmp_path)
+
+    written = store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME, [
+        {'rank': 1, 'clan_name': '一會', 'leader_name': '甲', 'damage': 100},
+        {'rank': None, 'clan_name': '缺名次', 'leader_name': '乙', 'damage': 200},
+        {'rank': 3, 'clan_name': '', 'leader_name': '缺公会名', 'damage': 300},
+        {'rank': 4, 'clan_name': '四會'},
+    ])
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=RANKING_TIME)
+
+    assert written == 2
+    assert store.total() == 2
+
+
+def test_upsert_page_of_only_invalid_rows_writes_nothing(tmp_path):
+    store = _new_store(tmp_path)
+
+    written = store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME, [
+        {'clan_name': '缺名次'},
+        {'rank': 2},
+    ])
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=RANKING_TIME)
+
+    assert written == 0
+    assert store.total() == 0
+
+
+def test_upserting_the_same_page_twice_is_idempotent(tmp_path):
+    """整页重复写入幂等：重抓同一页不会多出行。"""
+    store = _new_store(tmp_path)
+    page = [
+        {'rank': 1, 'clan_name': '一會', 'leader_name': '甲', 'damage': 100},
+        {'rank': 2, 'clan_name': '二會', 'leader_name': '乙', 'damage': 200},
+    ]
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME, page)
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=RANKING_TIME)
+
+    rewritten = store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME, page)
+
+    assert rewritten == 2
+    assert store.total() == 2
+
+
+def test_meta_stays_untouched_while_a_write_is_unfinished(tmp_path):
+    """写入未完成（meta 还没更新）时，对外仍只看旧届旧快照。"""
+    store = _new_store(tmp_path)
+    store.upsert_page('99', '第99届', '2026-10-01 05:00:00',
+                      [{'rank': 1, 'clan_name': '旧會'}])
+    store.set_meta(battle_id='99', battle_name='第99届',
+                   ranking_time='2026-10-01 05:00:00', row_count='1')
+    before = store.latest_info()
+
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME,
+                      [{'rank': 1, 'clan_name': '新會'}])
+
+    assert store.latest_info() == before
+    assert store.total() == 1
+    assert store.get_meta()['battle_id'] == '99'
+
+
+def test_two_snapshots_of_the_same_battle_coexist(tmp_path):
+    """同届两个快照共存：新快照只新增行，不把旧快照的行冲掉。"""
+    store = _new_store(tmp_path)
+    old_snapshot = '2026-10-31 05:00:00'
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, old_snapshot, [
+        {'rank': 1, 'clan_name': '一會'},
+        {'rank': 2, 'clan_name': '二會'},
+    ])
+    store.set_meta(battle_id=BATTLE_ID, battle_name=BATTLE_NAME,
+                   ranking_time=old_snapshot)
+
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME, [
+        {'rank': 1, 'clan_name': '三會'},
+    ])
+
+    # 旧快照仍是可见范围（meta 还没切换到新快照）
+    assert store.total() == 2
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=RANKING_TIME)
+    assert store.total() == 1
+    # 切回旧快照，行还在 —— 说明新快照是新增而不是覆盖
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=old_snapshot)
+    assert store.total() == 2
+
+
+def test_prune_keeps_only_the_current_battle_and_snapshot(tmp_path):
+    store = _new_store(tmp_path)
+    old_battle_scope = ('99', '2026-10-01 05:00:00')
+    old_snapshot = '2026-10-31 05:00:00'
+    store.upsert_page(old_battle_scope[0], '第99届', old_battle_scope[1],
+                      [{'rank': 1, 'clan_name': '旧届會'}])
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, old_snapshot,
+                      [{'rank': 1, 'clan_name': '旧快照會'}])
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME, [
+        {'rank': 1, 'clan_name': '一會'},
+        {'rank': 2, 'clan_name': '二會'},
+    ])
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=RANKING_TIME)
+
+    removed = store.prune(BATTLE_ID, RANKING_TIME)
+
+    assert removed == 2
+    assert store.total() == 2
+    store.set_meta(battle_id=old_battle_scope[0],
+                   ranking_time=old_battle_scope[1])
+    assert store.total() == 0
+    store.set_meta(battle_id=BATTLE_ID, ranking_time=old_snapshot)
+    assert store.total() == 0
+
+
+def test_prune_of_an_unknown_scope_deletes_everything(tmp_path):
+    store = _new_store(tmp_path)
+    store.upsert_page(BATTLE_ID, BATTLE_NAME, RANKING_TIME,
+                      [{'rank': 1, 'clan_name': '一會'}])
+
+    removed = store.prune('999', '2026-12-01 05:00:00')
+
+    assert removed == 1
+    assert store.total() == 0
+
+
+def test_set_meta_stores_every_value_as_text(tmp_path):
+    store = _new_store(tmp_path)
+
+    store.set_meta(battle_id='100', battle_name='第100届',
+                   ranking_time='2026-11-01 05:00:00',
+                   row_count=7500, updated_at='2026-11-01 06:11:00')
+
+    assert store.get_meta() == {
+        'battle_id': '100',
+        'battle_name': '第100届',
+        'ranking_time': '2026-11-01 05:00:00',
+        'row_count': '7500',
+        'updated_at': '2026-11-01 06:11:00',
+    }
+    assert store.latest_info()['row_count'] == 0

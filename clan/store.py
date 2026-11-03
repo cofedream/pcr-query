@@ -75,6 +75,49 @@ class ClanIndexStore:
         finally:
             conn.close()
 
+    # ---------- 写入 ----------
+
+    def upsert_page(self, battle_id, battle_name, ranking_time, rows):
+        '''整页写入并 commit 一次，返回实际写入行数。'''
+        values = []
+        for row in rows or ():
+            if row.get('rank') is None or not row.get('clan_name'):
+                continue
+            values.append((
+                str(battle_id), battle_name or '', str(ranking_time),
+                int(row['rank']), str(row['clan_name']),
+                row.get('leader_name') or '', int(row.get('damage') or 0),
+            ))
+        if not values:
+            return 0
+        with self._conn() as conn:
+            conn.executemany(
+                '''INSERT OR REPLACE INTO clan_rank
+                   (battle_id, battle_name, ranking_time,
+                    rank, clan_name, leader_name, damage)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)''', values)
+        return len(values)
+
+    def set_meta(self, **kwargs):
+        '''写 clan_meta；值统一按字符串存。'''
+        if not kwargs:
+            return
+        with self._conn() as conn:
+            conn.executemany(
+                'INSERT OR REPLACE INTO clan_meta (key, value) VALUES (?, ?)',
+                [(k, '' if v is None else str(v)) for k, v in kwargs.items()])
+
+    def prune(self, battle_id, ranking_time):
+        '''只保留最新一届 + 最新快照的行，返回删除行数。
+
+        除了清掉旧届，也顺带清掉同一届里旧快照 / 上次抓取中断留下的残行。
+        '''
+        with self._conn() as conn:
+            cur = conn.execute(
+                'DELETE FROM clan_rank WHERE battle_id != ? OR ranking_time != ?',
+                (str(battle_id), str(ranking_time)))
+            return cur.rowcount
+
     # ---------- 读取 ----------
 
     def get_meta(self):
