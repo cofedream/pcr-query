@@ -28,6 +28,15 @@ UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
 TIMEOUT = 15
 
 
+class ClanApiError(Exception):
+    '''接口/网络错误。code == -101 表示 SESSDATA 失效。'''
+
+    def __init__(self, code, message):
+        self.code = code
+        self.message = message
+        super().__init__(f'code={code} message={message}')
+
+
 def sign(params: dict) -> dict:
     '''按工具箱前端的规则签名：键升序、值不编码、md5(querystring + secret)。
 
@@ -38,3 +47,34 @@ def sign(params: dict) -> dict:
     raw = '&'.join(f'{k}={p[k]}' for k in sorted(p, key=str))
     p['sign'] = hashlib.md5((raw + '&secret=' + SECRET).encode()).hexdigest()
     return p
+
+
+def get(path: str, sessdata: str, **params) -> dict:
+    '''发一次签名请求，返回整个响应体；code != 0 时抛 ClanApiError。
+
+    异常信息里不会带上 SESSDATA（它在 Cookie 头里，本来也不进 URL）。
+    '''
+    query = urllib.parse.urlencode(sign(params))
+    headers = {
+        'User-Agent': UA,
+        'Referer': 'https://game.bilibili.com/tool/pcr/',
+        'Origin': 'https://game.bilibili.com',
+        'Accept': 'application/json, text/plain, */*',
+        # 必须 URL 编码：原值里的 , 和 * 会被服务端当成无效凭据
+        'Cookie': 'SESSDATA=' + urllib.parse.quote(sessdata, safe=''),
+    }
+    try:
+        resp = requests.get(BASE + path + '?' + query, headers=headers,
+                            timeout=TIMEOUT)
+        resp.raise_for_status()
+        body = resp.json()
+    except requests.RequestException as e:
+        raise ClanApiError(-1, f'网络请求失败：{type(e).__name__}') from e
+    except ValueError as e:
+        raise ClanApiError(-1, f'响应不是合法 JSON：{type(e).__name__}') from e
+
+    if not isinstance(body, dict):
+        raise ClanApiError(-1, '响应结构异常')
+    if body.get('code') != 0:
+        raise ClanApiError(body.get('code'), body.get('message'))
+    return body
