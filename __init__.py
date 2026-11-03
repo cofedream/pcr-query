@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-'''查公会：自建一份「公会总表」缓存，本地做子串搜索。
+'''查公会：自建一份「公会总表」缓存，本地做子串搜索与名次查询。
 
 游戏内接口只做名字前缀匹配、官方工具箱只做精确全名匹配，都搜不到片段
 （例如「事务所」搜不到「807事务所」），所以这里在会战期间把全服会战榜单
@@ -28,7 +28,7 @@ from .clan.store import ClanIndexStore
 
 sv_help = '''
 [查公会 关键词] 按公会名搜索，支持片段（别名：搜公会 / 公会查询；最多显示 20 个）
-[查公会 名次] 按名次查公会，如：查公会 220
+[查排名 名次] 按名次查公会，如：查排名 200（别名：查名次）
 [刷新公会总表] 手动刷新公会总表缓存（别名：更新公会总表；仅限主人，约 2 分钟）
 '''.strip()
 
@@ -90,12 +90,12 @@ def _format_row(index, row):
             f'会长：{leader}   {score}')
 
 
-def _as_rank(keyword):
-    '''纯数字关键词按名次查；'²' 这类 isdigit 为真但 int() 会炸的退回关键词搜索。'''
-    if not keyword.isdigit():
+def _as_rank(text):
+    '''把「查排名」的输入解析成名次；'²' 这类 isdigit 为真但 int() 会炸的返回 None。'''
+    if not text.isdigit():
         return None
     try:
-        return int(keyword)
+        return int(text)
     except ValueError:
         return None
 
@@ -247,10 +247,12 @@ async def _refresh_and_report(bot, ev):
 
 @sv.on_prefix('查公会', '搜公会', '公会查询')
 async def query_clan(bot, ev):
+    '''只按公会名搜：纯数字也只是普通关键词，名次走【查排名】。'''
     keyword = ev.message.extract_plain_text().strip()
     if not keyword:
         await bot.finish(
-            ev, '用法：查公会 <关键词或名次>\n例如：查公会 事务所 / 查公会 220')
+            ev, '用法：查公会 <关键词>\n例如：查公会 事务所\n'
+                '要按名次查请用：查排名 200')
 
     info = store.latest_info()
     if info['row_count'] == 0:
@@ -258,34 +260,54 @@ async def query_clan(bot, ev):
 
     battle_name = info['battle_name'] or info['battle_id']
     total = info['row_count']
-    rank = _as_rank(keyword)
 
-    if rank is not None:
-        row = store.by_rank(rank)
-        if row is None:
-            await bot.finish(
-                ev, f'公会总表里没有第 {rank} 名的记录（共 {total} 个公会）')
-        rows = [row]
-        header = (f'【查公会 {keyword}】第{row["rank"]}名 / '
-                  f'共 {total} 个公会（{battle_name}）')
-    else:
-        rows = store.search(keyword, limit=MAX_HITS)
-        if not rows:
-            await bot.finish(
-                ev,
-                f'没找到名字含「{keyword}」的公会。'
-                f'本表收录的是参加过 {battle_name} 的 {total} 个公会，'
-                f'从没打过会战的公会不在里面。')
-        # 命中数单独 COUNT：拿 len(rows) 当总数会把「刚好 20 个」误报成被截断
-        hits = store.count_matches(keyword)
-        header = (f'【查公会 {keyword}】命中 {hits} 个 / '
-                  f'共 {total} 个公会（{battle_name}）')
-        if hits > MAX_HITS:
-            header += f'（只显示前 {MAX_HITS} 个）'
+    rows = store.search(keyword, limit=MAX_HITS)
+    if not rows:
+        msg = (f'没找到名字含「{keyword}」的公会。'
+               f'本表收录的是参加过 {battle_name} 的 {total} 个公会，'
+               f'从没打过会战的公会不在里面。')
+        # 纯数字关键词多半是想查名次，零命中时把人引到【查排名】
+        if _as_rank(keyword) is not None:
+            msg += f'\n要按名次查请用：查排名 {keyword}'
+        await bot.finish(ev, msg)
+
+    # 命中数单独 COUNT：拿 len(rows) 当总数会把「刚好 20 个」误报成被截断
+    hits = store.count_matches(keyword)
+    header = (f'【查公会 {keyword}】命中 {hits} 个 / '
+              f'共 {total} 个公会（{battle_name}）')
+    if hits > MAX_HITS:
+        header += f'（只显示前 {MAX_HITS} 个）'
 
     lines = [header, '']
     lines.extend(_format_row(i, row) for i, row in enumerate(rows, 1))
     await bot.finish(ev, '\n'.join(lines))
+
+
+@sv.on_prefix('查排名', '查名次')
+async def query_clan_rank(bot, ev):
+    '''只按名次取一行：非数字输入回到用法，不退化去搜名字。'''
+    text = ev.message.extract_plain_text().strip()
+    rank = _as_rank(text)
+    if rank is None:
+        await bot.finish(
+            ev, '用法：查排名 <名次>\n例如：查排名 200\n'
+                '要按公会名搜请用：查公会 事务所')
+
+    info = store.latest_info()
+    if info['row_count'] == 0:
+        await bot.finish(ev, '公会总表还没建立，等着主人跑一次【刷新公会总表】')
+
+    battle_name = info['battle_name'] or info['battle_id']
+    total = info['row_count']
+
+    row = store.by_rank(rank)
+    if row is None:
+        await bot.finish(
+            ev, f'公会不存在：公会总表里没有第 {rank} 名（共 {total} 个公会）')
+
+    header = (f'【查排名 {text}】第{row["rank"]}名 / '
+              f'共 {total} 个公会（{battle_name}）')
+    await bot.finish(ev, '\n'.join([header, '', _format_row(1, row)]))
 
 
 @sv.on_prefix('刷新公会总表', '更新公会总表')
