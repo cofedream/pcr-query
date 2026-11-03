@@ -1,0 +1,6 @@
+# 真实配置（含 SESSDATA）不进版本库，仓库里只留 config.json.example
+config.json
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
