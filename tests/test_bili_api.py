@@ -225,3 +225,93 @@ class TestGet:
 
         assert excinfo.value.code == -101
         assert SESSDATA_RAW not in str(excinfo.value)
+
+
+class TestBattleList:
+    def test_returns_battle_list_payload(self, transport):
+        battles = [{'id': '1093', 'name': '202610射手座'}]
+        fake = transport(FakeResponse({'code': 0, 'data': battles}))
+
+        assert bili_api.battle_list(SESSDATA_RAW) == battles
+        assert fake.calls[0]['url'].startswith(
+            bili_api.BASE + '/game/player/tools/pcr/clan_battle_list?')
+
+    def test_missing_data_becomes_empty_list(self, transport):
+        transport(FakeResponse({'code': 0}))
+
+        assert bili_api.battle_list(SESSDATA_RAW) == []
+
+    def test_api_error_propagates(self, transport):
+        transport(FakeResponse({'code': -101, 'message': '未登录'}))
+
+        with pytest.raises(bili_api.ClanApiError) as excinfo:
+            bili_api.battle_list(SESSDATA_RAW)
+
+        assert excinfo.value.code == -101
+
+
+class TestRankingTimes:
+    def test_battle_id_is_sent_as_string(self, transport):
+        times = [{'ranking_time': 1762000000}]
+        fake = transport(FakeResponse({'code': 0, 'data': times}))
+
+        assert bili_api.ranking_times(SESSDATA_RAW, 1093) == times
+        query = query_of(fake.calls[0]['url'])
+        assert query['battle_id'] == '1093'
+
+    def test_missing_data_becomes_empty_list(self, transport):
+        transport(FakeResponse({'code': 0, 'data': None}))
+
+        assert bili_api.ranking_times(SESSDATA_RAW, '1093') == []
+
+
+class TestRankingPage:
+    def test_returns_page_payload(self, transport):
+        page = {
+            'page': 1,
+            'has_next_page': True,
+            'ranking_list': [
+                {'rank': 1, 'clan_name': '807事务所', 'leader_name': '会长',
+                 'damage': 123456789},
+            ],
+        }
+        fake = transport(FakeResponse({'code': 0, 'data': page}))
+
+        got = bili_api.ranking_page(SESSDATA_RAW, 1093, '1762000000', 1)
+
+        assert got == page
+        query = query_of(fake.calls[0]['url'])
+        assert query['battle_id'] == '1093'
+        assert query['ranking_time'] == '1762000000'
+        assert query['page'] == '1'
+
+    def test_empty_page_returns_empty_ranking_list(self, transport):
+        transport(FakeResponse(
+            {'code': 0, 'data': {'page': 301, 'has_next_page': None,
+                                 'ranking_list': []}}))
+
+        got = bili_api.ranking_page(SESSDATA_RAW, '1093', '1762000000', 301)
+
+        assert got['ranking_list'] == []
+        assert got['has_next_page'] is None
+
+    def test_missing_data_becomes_empty_dict(self, transport):
+        transport(FakeResponse({'code': 0}))
+
+        assert bili_api.ranking_page(SESSDATA_RAW, '1093', '1', 1) == {}
+
+
+class TestOfficialSearchWrappers:
+    def test_search_by_name_sends_name(self, transport):
+        fake = transport(FakeResponse({'code': 0, 'data': []}))
+
+        assert bili_api.search_clan_by_name(SESSDATA_RAW, '807事务所') == []
+        query = query_of(fake.calls[0]['url'])
+        assert query['name'] == '807事务所'
+        assert '/game/player/tools/pcr/search_clan' in fake.calls[0]['url']
+
+    def test_search_by_rank_sends_int_rank(self, transport):
+        fake = transport(FakeResponse({'code': 0, 'data': []}))
+
+        assert bili_api.search_clan_by_rank(SESSDATA_RAW, '220') == []
+        assert query_of(fake.calls[0]['url'])['rank'] == '220'

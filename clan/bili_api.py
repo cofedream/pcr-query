@@ -78,3 +78,36 @@ def get(path: str, sessdata: str, **params) -> dict:
     if body.get('code') != 0:
         raise ClanApiError(body.get('code'), body.get('message'))
     return body
+
+
+def _data(path: str, sessdata: str, **params):
+    return get(path, sessdata, **params).get('data')
+
+
+def battle_list(sessdata: str) -> list:
+    '''所有会战届次，最新一届在前：[{id: "1093", name: "202610射手座"}, ...]'''
+    return _data('/game/player/tools/pcr/clan_battle_list', sessdata) or []
+
+
+def ranking_times(sessdata: str, battle_id) -> list:
+    '''某届的榜单快照时间，倒序（第 0 个最新）。'''
+    return _data('/game/player/tools/pcr/clan_battle_ranking_time_range',
+                 sessdata, battle_id=str(battle_id)) or []
+
+
+def ranking_page(sessdata: str, battle_id, ranking_time, page: int) -> dict:
+    '''某页榜单：{page, has_next_page, ranking_list: [...]}。'''
+    return _data('/game/player/tools/pcr/clan_battle_ranking', sessdata,
+                 page=page, battle_id=str(battle_id),
+                 ranking_time=ranking_time) or {}
+
+
+def search_clan_by_name(sessdata: str, name: str) -> list:
+    '''官方精确全名搜索（做不了片段搜索，仅作兜底）。'''
+    return _data('/game/player/tools/pcr/search_clan', sessdata, name=name) or []
+
+
+def search_clan_by_rank(sessdata: str, rank) -> list:
+    '''官方按名次搜索，返回的是更新的最终成绩（比 05:00 快照略新）。'''
+    return _data('/game/player/tools/pcr/search_clan', sessdata,
+                 rank=int(rank)) or []
