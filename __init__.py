@@ -25,6 +25,9 @@ from hoshino import Service, priv
 from .clan import bili_api, window
 from .clan.bili_api import ClanApiError
 from .clan.store import ClanIndexStore
+from .game import make_client
+from .game.config import load_game_config
+from .profile.text import generate_profile_text
 
 sv_help = '''
 [查公会 关键词] 按公会名搜索，支持片段（别名：搜公会 / 公会查询；最多显示 20 个）
@@ -334,3 +337,116 @@ async def refresh_clan_index_scheduled():
         sv.logger.info(f'{today} 不在会战窗口内，跳过公会总表刷新')
         return
     await refresh_clan_index()
+
+
+# ---------------------------------------------------------------------------
+# 详细查询：显式带 viewer_id，查游戏接口里的账号详情
+#
+# 本插件没有绑定、也没有「登录」指令：凭据来自 config.json 的 game 段，第一次
+# 有人查询时自己登录。登录栈与排版在 game/ 与 profile/ 两个包里（都不 import
+# hoshino），这里只管指令边界、全局锁，以及把异常翻成人话。
+# ---------------------------------------------------------------------------
+
+detail_help = '''
+[详细查询 <uid>] 查询账号详细状态（文字版：昵称 / 等级 / 战力）
+[详细查询图 <uid>] 同上（图片版还没迁进来，先用文字版顶上）
+'''.strip()
+
+sv_detail = Service('详细查询', help_=detail_help, bundle='pcr查询')
+
+USAGE = '用法：详细查询 <13位uid>\n例如：详细查询 1234567890123'
+IMAGE_FALLBACK = '（图片版还没迁进来，先给你文字版）'
+UNCONFIGURED = ('还没有配置游戏账号：请在 config.json 的 game 段填 '
+                'account 与 password，填好后再查一次即可')
+
+# 登录与请求共用一把锁：并发查询各自登录会互相顶掉登录态，还更容易撞风控。
+_detail_lock = asyncio.Lock()
+_detail_client = None
+_detail_key = None
+
+
+async def _notify_superusers(text):
+    '''私聊所有超管；没超管 / 没已连接的 bot / 发送失败都只记日志。'''
+    qqs = list(getattr(hoshino.config, 'SUPERUSERS', None) or ())
+    if not qqs:
+        sv_detail.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
+        return
+    self_ids = list(hoshino.get_self_ids())
+    if not self_ids:
+        sv_detail.logger.warning(f'没有已连接的 bot 账号，无法私聊超管：{text}')
+        return
+    self_id = random.choice(self_ids)
+    for qq in qqs:
+        try:
+            await hoshino.get_bot().send_private_msg(
+                self_id=self_id, user_id=qq, message=text)
+        except Exception as e:  # 私聊失败不能影响当次查询
+            sv_detail.logger.warning(f'私聊超管 {qq} 失败：{type(e).__name__} {e}')
+
+
+def _is_api_error(exc):
+    '''判断是不是游戏接口抛的 ApiException。
+
+    ApiException 住在要第三方依赖的 game.pcrclient 里，所以延迟取、并兜住取不到
+    的情况：缺依赖时插件照样加载，这里把 ImportError 当普通异常处理。
+    '''
+    try:
+        from .game import ApiException
+    except Exception:
+        return False
+    return isinstance(exc, ApiException)
+
+
+def _detail_client_for(cfg):
+    '''按当前配置取客户端；凭据改过就重建，改完 config.json 的下一条查询即生效。'''
+    global _detail_client, _detail_key
+    key = (cfg['account'], cfg['password'], cfg['platform'], cfg['channel'])
+    if _detail_client is None or _detail_key != key:
+        _detail_client = make_client(
+            cfg['account'], cfg['password'], cfg['platform'], cfg['channel'],
+            notify=_notify_superusers)
+        _detail_key = key
+    return _detail_client
+
+
+async def _fetch_profile(cfg, uid):
+    '''未登录则先登录，然后取一份 get_profile；全局串行化。'''
+    async with _detail_lock:
+        client = _detail_client_for(cfg)
+        while client.shouldLogin:
+            await client.login()
+        return await client.callapi('/profile/get_profile',
+                                    {'target_viewer_id': int(uid)})
+
+
+@sv_detail.on_rex(r'^详细查询(图)? ?(\d{13})?$')
+async def query_profile(bot, ev):
+    '''详细查询：一律显式带 13 位 viewer_id，没有绑定这回事。
+
+    非 13 位的输入（`详细查询 123`、`详细查询 abc`）正则本来就不匹配，
+    静默无响应 —— 与旧实现一致，别在这里加兜底回复。
+    '''
+    match = ev['match']
+    want_image = match.group(1) is not None
+    uid = match.group(2)
+
+    if uid is None:
+        await bot.finish(ev, USAGE)
+
+    cfg = load_game_config(warn=sv_detail.logger.warning)
+    if not cfg['configured']:
+        await bot.finish(ev, UNCONFIGURED, at_sender=True)
+
+    try:
+        data = await _fetch_profile(cfg, uid)
+    except Exception as e:
+        if _is_api_error(e):
+            sv_detail.logger.warning(f'详细查询 {uid} 接口报错：{e}')
+            await bot.finish(ev, f'查询出错，{e}', at_sender=True)
+        sv_detail.logger.exception(f'详细查询 {uid} 失败：{type(e).__name__} {e}')
+        await bot.finish(ev, f'查询出错，{type(e).__name__} {e}', at_sender=True)
+
+    body = generate_profile_text(data)
+    msg = f'{IMAGE_FALLBACK}\n{body}' if want_image else f'\n{body}'
+    # 查询成功不 @ 查询人，只有出错才提醒
+    await bot.finish(ev, msg)

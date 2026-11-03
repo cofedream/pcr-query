@@ -1,1 +1,5 @@
 requests
+# 详细查询的游戏登录栈（game/）
+msgpack
+pycryptodome
+python-dateutil

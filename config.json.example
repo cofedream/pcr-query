@@ -2,5 +2,12 @@
     "clan_index": {
         "_comment": "sessdata 填 SESSDATA 原始值（不要自己 urlencode，本插件负责编码）：浏览器登录 https://game.bilibili.com/tool/pcr/ 后从 Cookie 复制；留空则不同步公会总表。会战期间每天 05:10 自动刷新一次，时刻不可配。",
         "sessdata": ""
+    },
+    "game": {
+        "_comment": "详细查询用的游戏账号。account / password 必填（B 站账号密码），platform / channel 可省（默认 2 / 1）。密码明文存在这里，该文件已在 .gitignore 里；设备指纹与游戏版本自动落到 ~/.hoshino/pcr_query/。",
+        "account": "",
+        "password": "",
+        "platform": 2,
+        "channel": 1
     }
 }
