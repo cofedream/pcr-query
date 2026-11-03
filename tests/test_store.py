@@ -340,3 +340,208 @@ def test_set_meta_stores_every_value_as_text(tmp_path):
         'updated_at': '2026-11-01 06:11:00',
     }
     assert store.latest_info()['row_count'] == 0
+
+
+# ---------- 读取：关键词搜索 ----------
+
+def _seed_current_scope(store, rows):
+    """摆出「当前可见范围已有数据」的现场：写行 + 写当前届/快照的元信息。"""
+    _seed_rows(store, [
+        (BATTLE_ID, BATTLE_NAME, RANKING_TIME, rank, clan_name, leader, damage)
+        for rank, clan_name, leader, damage in rows
+    ])
+    _seed_meta(store, {
+        'battle_id': BATTLE_ID,
+        'battle_name': BATTLE_NAME,
+        'ranking_time': RANKING_TIME,
+        'row_count': str(len(rows)),
+    })
+
+
+def test_search_matches_substring_and_orders_by_rank(tmp_path):
+    """子串匹配公会名（不要求前缀），结果按名次升序。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (3, '807事务所', '丙', 300),
+        (1, 'B服咸鱼', '甲', 100),
+        (2, '深海水族馆事务所', '乙', 200),
+    ])
+
+    assert store.search('事务所') == [
+        {'rank': 2, 'clan_name': '深海水族馆事务所',
+         'leader_name': '乙', 'damage': 200},
+        {'rank': 3, 'clan_name': '807事务所', 'leader_name': '丙', 'damage': 300},
+    ]
+
+
+def test_search_only_matches_the_clan_name_not_the_leader(tmp_path):
+    """会长名不参与匹配；命中行的会长名照常返回。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (1, '一會', '事务所', 100),
+        (2, '事务所二會', '乙', 200),
+    ])
+
+    assert store.search('事务所') == [
+        {'rank': 2, 'clan_name': '事务所二會',
+         'leader_name': '乙', 'damage': 200},
+    ]
+
+
+def test_search_keeps_the_best_ranks_when_truncated(tmp_path):
+    """超过 limit 时只留名次最好的那些行。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (rank, f'咸鱼事务所{rank}号', '甲', rank * 100)
+        for rank in range(1, 26)
+    ])
+
+    rows = store.search('事务所', limit=20)
+
+    assert [row['rank'] for row in rows] == list(range(1, 21))
+
+
+def test_count_matches_counts_every_hit_and_ignores_the_limit(tmp_path):
+    """命中总数由 COUNT(*) 给出，不能用被 limit 截断的长度代替。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (rank, f'咸鱼事务所{rank}号', '甲', rank * 100)
+        for rank in range(1, 26)
+    ])
+
+    assert len(store.search('事务所', limit=20)) == 20
+    assert store.count_matches('事务所') == 25
+
+
+def test_count_matches_of_exactly_the_limit_reports_no_truncation(tmp_path):
+    """刚好 20 个命中：搜索返回 20 行，命中总数也是 20（不应提示截断）。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (rank, f'咸鱼事务所{rank}号', '甲', rank * 100)
+        for rank in range(1, 21)
+    ])
+
+    assert len(store.search('事务所', limit=20)) == 20
+    assert store.count_matches('事务所') == 20
+
+
+
+def test_search_treats_percent_as_a_literal_char(tmp_path):
+    """关键词里的 % 是普通字符：不会变成「匹配任意长」的通配符。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (1, '100%家族', '甲', 100),
+        (2, '1000家族', '乙', 200),
+        (3, '全都要', '丙', 300),
+    ])
+
+    assert [row['rank'] for row in store.search('100%')] == [1]
+    assert [row['clan_name'] for row in store.search('%')] == ['100%家族']
+    assert store.count_matches('100%') == 1
+
+
+def test_search_treats_underscore_and_backslash_as_literal_chars(tmp_path):
+    """关键词里的 _ 与 \\ 是普通字符：不会变成「匹配一个字符」或转义前缀。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (1, 'A_B', '甲', 100),
+        (2, 'AXB', '乙', 200),
+        (3, 'C\\D', '丙', 300),
+        (4, 'CD', '丁', 400),
+    ])
+
+    assert [row['rank'] for row in store.search('A_B')] == [1]
+    assert [row['rank'] for row in store.search('C\\D')] == [3]
+    assert store.count_matches('A_B') == 1
+    assert store.count_matches('\\') == 1
+
+
+def test_search_only_sees_the_current_scope(tmp_path):
+    """同届旧快照与旧届的行不参与搜索，也不计入命中总数。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [(1, '咸鱼事务所', '甲', 100)])
+    _seed_rows(store, [
+        (BATTLE_ID, BATTLE_NAME, '2026-10-31 05:00:00', 1, '旧快照事务所', '乙', 1),
+        ('99', '第99届', RANKING_TIME, 1, '旧届事务所', '丙', 1),
+    ])
+
+    assert [row['clan_name'] for row in store.search('事务所')] == ['咸鱼事务所']
+    assert store.count_matches('事务所') == 1
+
+
+# ---------- 读取：名次 ----------
+
+def test_by_rank_returns_the_matching_row(tmp_path):
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [
+        (219, '差一点', '甲', 1),
+        (220, '刚好二百二', '乙', 220 * 100),
+        (221, '多一点', '丙', 3),
+    ])
+
+    assert store.by_rank(220) == {
+        'rank': 220, 'clan_name': '刚好二百二',
+        'leader_name': '乙', 'damage': 22000,
+    }
+
+
+def test_by_rank_returns_none_for_a_rank_outside_the_table(tmp_path):
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [(1, '唯一的一會', '甲', 100)])
+
+    assert store.by_rank(220) is None
+    assert store.by_rank(0) is None
+    assert store.by_rank(-1) is None
+
+
+def test_by_rank_rejects_non_integers(tmp_path):
+    """非整数输入当成「没有」，不抛异常（调用方会退化去按关键词搜）。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [(1, '事务所', '甲', 100)])
+
+    assert store.by_rank('事务所') is None
+    assert store.by_rank('22a') is None
+    assert store.by_rank(None) is None
+
+
+def test_by_rank_rejects_values_beyond_the_integer_range(tmp_path):
+    """超出 SQLite INTEGER 范围的数直接当「没有」，别让 sqlite3 抛 OverflowError。"""
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [(1, '一會', '甲', 100)])
+
+    assert store.by_rank(2 ** 63) is None
+    assert store.by_rank(10 ** 30) is None
+
+
+def test_by_rank_only_sees_the_current_scope(tmp_path):
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [(1, '新的', '甲', 100)])
+    _seed_rows(store, [
+        (BATTLE_ID, BATTLE_NAME, '2026-10-31 05:00:00', 2, '旧快照', '乙', 1),
+        ('99', '第99届', RANKING_TIME, 3, '旧届', '丙', 1),
+    ])
+
+    assert store.by_rank(2) is None
+    assert store.by_rank(3) is None
+
+
+# ---------- 读取：空关键词 / 缺元信息 ----------
+
+def test_empty_keyword_finds_nothing(tmp_path):
+    store = _new_store(tmp_path)
+    _seed_current_scope(store, [(1, '事务所', '甲', 100)])
+
+    assert store.search('') == []
+    assert store.count_matches('') == 0
+
+
+def test_reads_without_meta_return_nothing(tmp_path):
+    """元信息缺失时返回空，而不是去猜一个届次。"""
+    store = _new_store(tmp_path)
+    _seed_rows(store, [
+        (BATTLE_ID, BATTLE_NAME, RANKING_TIME, 1, '事务所', '甲', 100),
+    ])
+
+    assert store.search('事务所') == []
+    assert store.count_matches('事务所') == 0
+    assert store.by_rank(1) is None

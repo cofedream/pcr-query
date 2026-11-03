@@ -32,6 +32,11 @@ _SCHEMA = (
 )
 
 
+def _escape_like(text):
+    '''把 LIKE 的通配符转义掉，关键词里的 % / _ 按普通字符处理。'''
+    return text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
 class ClanIndexStore:
     def __init__(self, db_path=None):
         path = db_path or DEFAULT_DB_PATH
@@ -133,6 +138,63 @@ class ClanIndexStore:
         if not battle_id or not ranking_time:
             return None
         return battle_id, ranking_time
+
+    def _match_clause(self, keyword):
+        '''搜索条件：只匹配公会名，会长名不参与搜索（结果里仍然展示）。
+
+        返回 (WHERE 片段, 参数)；关键词为空或表还没建立时返回 None。
+        '''
+        scope = self._current_scope()
+        if not scope or not keyword:
+            return None
+        where = ("battle_id = ? AND ranking_time = ? "
+                 "AND clan_name LIKE ? ESCAPE '\\'")
+        return where, (*scope, f'%{_escape_like(keyword)}%')
+
+    def search(self, keyword, limit=20):
+        '''在公会名里做子串搜索，按名次升序，最多 limit 条。'''
+        match = self._match_clause(keyword)
+        if not match:
+            return []
+        where, params = match
+        with self._conn() as conn:
+            rows = conn.execute(
+                f'''SELECT rank, clan_name, leader_name, damage FROM clan_rank
+                    WHERE {where} ORDER BY rank LIMIT ?''',
+                (*params, int(limit))).fetchall()
+        return [dict(row) for row in rows]
+
+    def count_matches(self, keyword):
+        '''命中总数，用来区分「命中就这么多」和「只显示了前 N 个」。
+
+        不能拿 search() 的长度当总数：那个长度被 limit 截断过。
+        '''
+        match = self._match_clause(keyword)
+        if not match:
+            return 0
+        where, params = match
+        with self._conn() as conn:
+            return conn.execute(
+                f'SELECT COUNT(*) FROM clan_rank WHERE {where}',
+                params).fetchone()[0]
+
+    def by_rank(self, rank):
+        '''按名次精确取一行；没有则返回 None。'''
+        scope = self._current_scope()
+        if not scope:
+            return None
+        try:
+            rank = int(rank)
+        except (TypeError, ValueError):
+            return None
+        if rank < 0 or rank > 2 ** 63 - 1:  # 超出 SQLite INTEGER 范围，直接当没有
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                '''SELECT rank, clan_name, leader_name, damage FROM clan_rank
+                   WHERE battle_id = ? AND ranking_time = ? AND rank = ?''',
+                (*scope, rank)).fetchone()
+        return dict(row) if row else None
 
     def total(self):
         '''当前届 + 当前快照收录的公会数；表还没建立时返回 0。'''
