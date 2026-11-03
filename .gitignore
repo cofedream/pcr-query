@@ -1,0 +1,9 @@
+# 真实配置（含 SESSDATA）不进版本库，仓库里只留 config.json.example
+config.json
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# hoshino 在插件目录（cwd）下写日志
+log/
