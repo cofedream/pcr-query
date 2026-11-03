@@ -30,6 +30,7 @@ sv = Service('查公会', help_=sv_help, bundle='pcr查询')
 
 store = ClanIndexStore()
 
+MAX_HITS = 20
 PAGE_INTERVAL = 0.25  # 翻页限速，约 300 页 / 2 分钟
 FETCH_RETRIES = 3
 DEFAULT_HOUR = 6
@@ -79,6 +80,24 @@ def load_clan_config():
         'hour': _int_in_range(raw.get('hour'), DEFAULT_HOUR, 0, 23),
         'minute': _int_in_range(raw.get('minute'), DEFAULT_MINUTE, 0, 59),
     }
+
+
+def _format_row(index, row):
+    leader = row.get('leader_name') or '未知'
+    damage = row.get('damage')
+    score = f'{damage / 1e8:.1f}亿' if damage else '未知'
+    return (f"{index}. {row['clan_name']}   第{row['rank']}名   "
+            f'会长：{leader}   {score}')
+
+
+def _as_rank(keyword):
+    '''纯数字关键词按名次查；'²' 这类 isdigit 为真但 int() 会炸的退回关键词搜索。'''
+    if not keyword.isdigit():
+        return None
+    try:
+        return int(keyword)
+    except ValueError:
+        return None
 
 
 async def _fetch_page(sessdata, battle_id, ranking_time, page):
@@ -219,8 +238,36 @@ async def query_clan(bot, ev):
     if info['row_count'] == 0:
         await bot.finish(ev, '公会总表还没建立，等着主人跑一次【刷新公会总表】')
 
-    # TODO(04): 接入 by_rank / search / count_matches，按参考实现输出结果
-    await bot.finish(ev, '公会总表查询功能尚未接入，暂时无法搜索')
+    battle_name = info['battle_name'] or info['battle_id']
+    total = info['row_count']
+    rank = _as_rank(keyword)
+
+    if rank is not None:
+        row = store.by_rank(rank)
+        if row is None:
+            await bot.finish(
+                ev, f'公会总表里没有第 {rank} 名的记录（共 {total} 个公会）')
+        rows = [row]
+        header = (f'【查公会 {keyword}】第{row["rank"]}名 / '
+                  f'共 {total} 个公会（{battle_name}）')
+    else:
+        rows = store.search(keyword, limit=MAX_HITS)
+        if not rows:
+            await bot.finish(
+                ev,
+                f'没找到名字含「{keyword}」的公会。'
+                f'本表收录的是参加过 {battle_name} 的 {total} 个公会，'
+                f'从没打过会战的公会不在里面。')
+        # 命中数单独 COUNT：拿 len(rows) 当总数会把「刚好 20 个」误报成被截断
+        hits = store.count_matches(keyword)
+        header = (f'【查公会 {keyword}】命中 {hits} 个 / '
+                  f'共 {total} 个公会（{battle_name}）')
+        if hits > MAX_HITS:
+            header += f'（只显示前 {MAX_HITS} 个）'
+
+    lines = [header, '']
+    lines.extend(_format_row(i, row) for i, row in enumerate(rows, 1))
+    await bot.finish(ev, '\n'.join(lines))
 
 
 @sv.on_prefix('刷新公会总表', '更新公会总表')
