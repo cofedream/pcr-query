@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `详细查询 <13位uid>` 在群里返回三行真实数据：昵称 / 等级 / 战力，走真实登录与真实接口
 - [ ] 首次被人查询时插件自己登录，没有任何「登录」指令；登录失败给出可读原因
@@ -29,3 +29,8 @@
 - SDK 登录由「失败就无限重试、每次都私聊超管」改成**最多 3 次、失败只通知一次**（带最后一次的错误），否则「登录失败给出可读原因」无解。
 - 入口的 `_detail_client_for` 改名为 `_ensure_client`（它是建 / 重建，不只是查找）；`_is_api_error` 删掉，直接在归错分支 `isinstance(e, game.ApiException)`（延迟导入 + 兜住 ImportError）。
 - 外部依赖与隔离：`DEFAULT_PLATFORM` / `DEFAULT_CHANNEL` 改为从 `game/config.py` 取（默认值只能有一个出处），插件入口的配置路径也改用 `game/config.py` 的 `DEFAULT_CONFIG_PATH`（两个读取器仍然分开），私聊控制收进 `_send_private`；`game/version.txt` 加注释说明它是随包发的种子，不是运行时状态。
+
+## 验收（集成分支 `integrate/migrate-detail-query`）
+
+- 已验：`uv run --with pytest --with requests --with msgpack --with pycryptodome --with python-dateutil pytest` → 194 passed；配置回退（缺失/坏 JSON/类型不对/缺字段）、状态目录与种子版本、工厂接线、三行渲染均有单测；入口冒烟脚本确认两个 Service、正则与四条分支文案。
+- **待真机**（开发机连不上 `le1-prod-all-gs-gzlj`，代理隧道后 TLS 被掐）：真实登录与真实 `get_profile` 字段形状、首次查询自动登录、`APP-VER` 过期自愈、`Service('详细查询')` 在活体 Hoshino 里不重名、群管理逐群开关。

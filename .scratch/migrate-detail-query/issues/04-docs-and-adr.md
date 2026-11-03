@@ -28,3 +28,7 @@
 README 里每条指令、路径与配置键都 grep 过实现：`^详细查询(图)? ?(\d{13})?$`、`用法：详细查询 <13位uid>`、`（图片版还没迁进来，先给你文字版）`、`还没有配置游戏账号…`、`账号正在等验证码，请稍后再试`、`查询出错，`、`版本已更新:`、`超过 600 秒没人回填 /pcrval`、`bilibili官方服务器`、支援位六个标签、`~/.hoshino/pcr_query/{device,version}`、`game/version.txt` = `11.7.2`、`pcrd.tencentbot.top`、`cc004.github.io/geetest/geetest.html`、`WAIT_TIMEOUT = 600`、`AUTO_SOLVE_ROUNDS = 5`。`pytest` 194 passed。
 
 发现但**没有**改的偏差（属于代码而非文档，按「文档 only」留给人决定）：入口的 `detail_help` 仍写着「文字版：昵称 / 等级 / 战力」，与本批实际输出（完整段落 + 深域 + 公主骑士）不符，见 `__init__.py` 的 `detail_help`。
+
+## 验收（集成分支 `integrate/migrate-detail-query`）
+
+- 已验：README 里每条指令、路径、配置键都与实现对过（grep 审计清单见上一篇 Comments）；ADR-0002 与 `docs/adr/0001` 同格式；`GLOSSARY.md` 无「绑定」残留，六个新词的措辞与实现一致。
