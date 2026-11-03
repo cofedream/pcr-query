@@ -1,9 +1,15 @@
-# 真实配置（含 SESSDATA）不进版本库，仓库里只留 config.json.example
+# 真实配置（含 SESSDATA / 游戏账号密码）不进版本库，仓库里只留 config.json.example
 config.json
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+
+# 运行时状态（设备指纹 / 游戏版本 / 公会总表）落在 ~/.hoshino/pcr_query/ 下，
+# 不在仓库里；下面两条只是防一手：谁把状态文件误放到插件目录也不要提交
+# （仓库自带的 game/version.txt 是内置默认版本号的来源，照常跟踪）
+/device.json
+/version.txt
 
 # hoshino 在插件目录（cwd）下写日志
 log/

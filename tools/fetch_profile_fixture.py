@@ -19,8 +19,9 @@ tests/fixtures/profile.json 是照旧实现的读者代码手写的**样本**。
 凭据只从本插件目录下 config.json 的 game 段读，脚本里没有任何硬编码账号，
 也不 import 插件入口（__init__.py 要 hoshino，这个脚本在没装 bot 的机器上也能跑）。
 
-二次验证不在这里处理：撞上二次验证时 game 的占位过码会直接报错，请在 bot 里
-先跑一次「详细查询」把验证码解掉，再回来抓 fixture。
+二次验证不在这里处理：这个脚本没有注入私聊回调，所以撞上二次验证时过码链会当成
+「没人收得到链接」直接认输、抛错。请在 bot 里先跑一次「详细查询」把账号登录态
+和验证码解掉，再回来抓 fixture。
 '''
 import asyncio
 import json
