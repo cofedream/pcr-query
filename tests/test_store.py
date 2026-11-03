@@ -2,7 +2,8 @@
 '''clan.store 存储地基的行为测试。
 
 只通过构造参数与公开方法观察行为；每个用例用 tmp_path 建库，绝不碰 ~/.hoshino。
-表里没有写入接口之前，测试用原生 SQL 摆出「库里已有数据」的现场。
+摆出现场（预置数据、旧主键旧表）时，写入走 upsert_page / set_meta，
+需要绕过写入接口才能造出的状态（缺元信息的行、旧表结构）才用原生 SQL。
 '''
 import os
 import sqlite3
@@ -15,8 +16,8 @@ RANKING_TIME = '2026-11-01 05:00:00'
 BATTLE_NAME = '第100届'
 
 
-def _execute(store, *statements):
-    conn = sqlite3.connect(store.db_path)
+def _execute(db_path, *statements):
+    conn = sqlite3.connect(db_path)
     try:
         for sql, params in statements:
             conn.execute(sql, params)
@@ -25,8 +26,16 @@ def _execute(store, *statements):
         conn.close()
 
 
+def _scalar(db_path, sql):
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute(sql).fetchone()[0]
+    finally:
+        conn.close()
+
+
 def _seed_rows(store, rows):
-    _execute(store, *[
+    _execute(store.db_path, *[
         ('''INSERT INTO clan_rank
             (battle_id, battle_name, ranking_time, rank,
              clan_name, leader_name, damage)
@@ -35,7 +44,7 @@ def _seed_rows(store, rows):
 
 
 def _seed_meta(store, meta):
-    _execute(store, *[
+    _execute(store.db_path, *[
         ('INSERT INTO clan_meta (key, value) VALUES (?, ?)', item)
         for item in meta.items()
     ])
@@ -162,29 +171,23 @@ def test_get_meta_returns_every_stored_key(tmp_path):
 
 def test_legacy_primary_key_table_is_rebuilt(tmp_path):
     db_path = str(tmp_path / 'clan_index.db')
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            '''CREATE TABLE clan_rank (
-                battle_id TEXT NOT NULL,
-                battle_name TEXT,
-                ranking_time TEXT NOT NULL,
-                rank INTEGER NOT NULL,
-                clan_name TEXT NOT NULL,
-                leader_name TEXT,
-                damage INTEGER,
-                PRIMARY KEY (battle_id, rank)
-            )''')
-        conn.execute(
-            'CREATE TABLE clan_meta (key TEXT PRIMARY KEY, value TEXT)')
-        conn.execute(
-            '''INSERT INTO clan_rank
-               (battle_id, battle_name, ranking_time, rank,
-                clan_name, leader_name, damage)
-               VALUES ('100', '第100届', '2026-10-01 05:00:00', 1, '旧會', '', 1)''')
-        conn.commit()
-    finally:
-        conn.close()
+    _execute(db_path, (
+        '''CREATE TABLE clan_rank (
+            battle_id TEXT NOT NULL,
+            battle_name TEXT,
+            ranking_time TEXT NOT NULL,
+            rank INTEGER NOT NULL,
+            clan_name TEXT NOT NULL,
+            leader_name TEXT,
+            damage INTEGER,
+            PRIMARY KEY (battle_id, rank)
+        )''', ()), (
+        'CREATE TABLE clan_meta (key TEXT PRIMARY KEY, value TEXT)', ()), (
+        '''INSERT INTO clan_rank
+           (battle_id, battle_name, ranking_time, rank,
+            clan_name, leader_name, damage)
+           VALUES ('100', '第100届', '2026-10-01 05:00:00', 1, '旧會', '', 1)''',
+        ()))
 
     store = ClanIndexStore(db_path=db_path)
     _seed_rows(store, [
@@ -193,12 +196,8 @@ def test_legacy_primary_key_table_is_rebuilt(tmp_path):
     ])
 
     # 旧主键 (battle_id, rank) 若不重建，第二次插入同一名次会撞主键
-    conn = sqlite3.connect(store.db_path)
-    try:
-        rows = conn.execute('SELECT COUNT(*) FROM clan_rank').fetchone()[0]
-    finally:
-        conn.close()
-    assert rows == 2  # 旧表的行没有搬过来，只留下重建后的两行
+    # 旧表的行没有搬过来，只留下重建后的两行
+    assert _scalar(store.db_path, 'SELECT COUNT(*) FROM clan_rank') == 2
 
 
 # ---------- 写入 ----------
@@ -374,7 +373,7 @@ def test_search_matches_substring_and_orders_by_rank(tmp_path):
     ]
 
 
-def test_search_only_matches_the_clan_name_not_the_leader(tmp_path):
+def test_search_only_matches_the_clan_name_not_the_leader_name(tmp_path):
     """会长名不参与匹配；命中行的会长名照常返回。"""
     store = _new_store(tmp_path)
     _seed_current_scope(store, [

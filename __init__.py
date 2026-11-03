@@ -20,7 +20,6 @@ from hoshino import Service, priv
 
 from .clan import bili_api
 from .clan.bili_api import ClanApiError
-from .clan.notify import first_superuser
 from .clan.store import ClanIndexStore
 
 sv_help = '''
@@ -105,7 +104,7 @@ def _as_rank(keyword):
 
 async def _notify_admin(text):
     '''私聊超管列表里的第一个 QQ；没超管 / 没 bot / 发送失败都只记日志。'''
-    qq = first_superuser(getattr(hoshino.config, 'SUPERUSERS', None))
+    qq = next(iter(getattr(hoshino.config, 'SUPERUSERS', None) or ()), None)
     if qq is None:
         sv.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
         return
@@ -304,7 +303,6 @@ async def refresh_clan_index_cmd(bot, ev):
     task = asyncio.create_task(_refresh_and_report(bot, ev))
     _bg_tasks.add(task)
     task.add_done_callback(_bg_tasks.discard)
-
 
 
 # 日更：hour / minute 在启动时从 config.json 读取（改动后需重启才生效）
