@@ -1,0 +1,68 @@
+{
+  "user_info": {
+    "user_name": "布丁",
+    "team_level": 203,
+    "total_power": 1234567,
+    "user_comment": "会战期间请勿私聊",
+    "last_login_time": 1735689600,
+    "tower_cleared_floor_num": 1020,
+    "tower_cleared_ex_quest_count": 25,
+    "unit_num": 187,
+    "open_story_num": 41,
+    "arena_group": 1024,
+    "arena_rank": 1234,
+    "arena_time": 1735603200,
+    "grand_arena_group": 512,
+    "grand_arena_rank": 567,
+    "grand_arena_time": 1735603200,
+    "viewer_id": 1234567890123,
+    "princess_knight_rank_total_exp": 53235
+  },
+  "clan_name": "807事务所",
+  "favorite_unit": {
+    "id": 100131,
+    "unit_level": 203,
+    "promotion_level": 26,
+    "rarity": 5
+  },
+  "quest_info": {
+    "normal_quest": [48, 1, "48-1"],
+    "hard_quest": [46, 3, "46-3"],
+    "very_hard_quest": [38, 2, "38-2"],
+    "talent_quest": [
+      {"talent_id": 1, "clear_count": 37},
+      {"talent_id": 2, "clear_count": 11},
+      {"talent_id": 3, "clear_count": 0},
+      {"talent_id": 4, "clear_count": 10},
+      {"talent_id": 5, "clear_count": 1}
+    ]
+  },
+  "friend_support_units": [
+    {
+      "position": 1,
+      "unit_data": {"id": 100231, "unit_level": 200, "promotion_level": 25}
+    },
+    {
+      "position": 2,
+      "unit_data": {"id": 100331, "unit_level": 198, "promotion_level": 24}
+    }
+  ],
+  "clan_support_units": [
+    {
+      "position": 1,
+      "unit_data": {"id": 100431, "unit_level": 197, "promotion_level": 24}
+    },
+    {
+      "position": 2,
+      "unit_data": {"id": 100531, "unit_level": 196, "promotion_level": 23}
+    },
+    {
+      "position": 3,
+      "unit_data": {"id": 100631, "unit_level": 199, "promotion_level": 25}
+    },
+    {
+      "position": 4,
+      "unit_data": {"id": 100731, "unit_level": 195, "promotion_level": 22}
+    }
+  ]
+}

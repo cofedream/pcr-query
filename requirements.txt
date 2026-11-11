@@ -1,1 +1,7 @@
 requests
+# 详细查询的游戏登录栈（game/）
+msgpack
+pycryptodome
+python-dateutil
+# 详细查询的排版：昵称 / 签名 / 角色名繁转简（profile/text.py）
+zhconv
