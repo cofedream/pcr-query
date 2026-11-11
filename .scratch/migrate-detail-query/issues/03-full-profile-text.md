@@ -17,14 +17,14 @@
 - [ ] 测试用例：完整 fixture 逐段断言、空响应与字段缺失降级、推图三形状、支援位缺失与非法位置、深域 0/1/10/11/空/字符串、RANK 边界、注入生效
 - [ ] 测试只 import 排版与换算模块，不 import 插件入口、不联网、不启动 bot、不写真实状态文件；仓库根目录 `python -m pytest` 全绿
 
+## 验收（集成分支 `integrate/migrate-detail-query`）
+
+- 已验：契约 fixture 逐段断言、空/缺字段降级、推图三形状、支援位缺项与非法 position、深域 0/1/10/11/空/字符串、RANK 边界、`name_of`/`filt` 注入生效；194 passed。
+- **待真机**：同一 uid 的输出与旧插件逐字对比（契约 fixture 只保证读者要求的形状，不保证真实字段形状）；用 `tools/fetch_profile_fixture.py` 抓一份真实响应覆盖契约 fixture。
+
 ## Comments
 
 评审（Standards + Spec 双轴）后改的只有这两点：
 
 - 与旧实现的三处文本层偏差登记进 spec 的「有意的行为差异」：昵称 / 签名里的换行折成空格（不让一个账号搞乱排版），`princess_knight_rank_total_exp` 非数字按 0（不让脏字段搞挂查询），响应不是 dict 时渲染 `查询数据格式异常`。
 - `viewer_id` 命名：入口的取数函数与抓 fixture 脚本里，参数与局部变量由 `uid` 改为 `viewer_id`（它指的是账号号）；对用户可见的 `用法：详细查询 <13位uid>` 与帮助里的 `<uid>` **不动**，那是 spec 规定的措辞。
-
-## 验收（集成分支 `integrate/migrate-detail-query`）
-
-- 已验：契约 fixture 逐段断言、空/缺字段降级、推图三形状、支援位缺项与非法 position、深域 0/1/10/11/空/字符串、RANK 边界、`name_of`/`filt` 注入生效；194 passed。
-- **待真机**：同一 uid 的输出与旧插件逐字对比（契约 fixture 只保证读者要求的形状，不保证真实字段形状）；用 `tools/fetch_profile_fixture.py` 抓一份真实响应覆盖契约 fixture。
