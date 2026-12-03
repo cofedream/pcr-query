@@ -56,6 +56,10 @@ _Avoid_: uid、游戏ID、player id、账号
 用 B 站账号走一遍 SDK 登录后得到的游戏会话，本插件所有游戏接口请求都挂在它上面；一个进程里只有这一套，它随时会被风控打断，需要重新登录。
 _Avoid_: token、登录、access key
 
+**pcr-account / pcr_client**：
+从 kanna 抽出来的账号与登录核心。pcr-query 只依赖 `pcr_client`（协议、B 站 SDK 登录、`/profile/get_profile` 的响应模型），**不使用** `pcr_account` 的 per-QQ 账号库；账号仍来自本插件 `config.json` 的 `game` 段。
+_Avoid_: 账号插件、共享账号库（pcr-query 不参与）
+
 **设备指纹**：
 第一次查询（真正要登录）时生成的一套假设备标识，用来说服 B 站「这些请求来自同一台手机」；生成之后不再更换，换掉等于换一台新手机，和别人共用等于所有人共用一台设备。
 _Avoid_: DEVICE-ID、imei、udid、device.json
@@ -65,5 +69,5 @@ _Avoid_: DEVICE-ID、imei、udid、device.json
 _Avoid_: 验证码、风控、captcha
 
 **过码**：
-把二次验证解掉。先试**自动过码**（把挑战交给第三方打码队列），解不出才由超管在**在线页面**上手动解开（不需要公网 IP，也不需要 bot 自己开网页），把 validate 用 `/pcrval` 回填给 bot；等回填最多 10 分钟。
+把二次验证解掉。现在由 pcr-account 的 `pcr_client` 负责：先试路路 / 怡宝 / 公用自动过码，解不出就把**在线验证链接**私聊给超管，由超管在浏览器里完成；本插件不再用 `/pcrval` 回填。默认最长等 90 秒。
 _Avoid_: 验证、人工验证、打码

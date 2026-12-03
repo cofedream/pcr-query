@@ -11,12 +11,14 @@
   绝不抛异常：配置坏了也不能让插件加载失败。
 - account 与 password 都填了才算「已配置」；空串只表示还没填，不算错误。
 - platform / channel 可以省，也可以写错，都会回退 2 / 1（写错留一条 warning）。
+  platform 是旧 SDK 平台号，pcr_client 不再使用；channel 决定游戏服：
+  channel == 1 映射到 B服，其它映射到渠道服（见 game/client.py）。
 '''
 import json
 import os
 
-DEFAULT_PLATFORM = 2  # 2 = Android
-DEFAULT_CHANNEL = 1   # 1 = B 站官服
+DEFAULT_PLATFORM = 2  # 旧 SDK 平台号（保留兼容，pcr_client 不再使用）
+DEFAULT_CHANNEL = 1   # 1 = B 站官服 -> B服；其它值 -> 渠道服
 
 # 插件目录下的 config.json（game/ 的上一层目录）
 DEFAULT_CONFIG_PATH = os.path.join(

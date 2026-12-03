@@ -23,13 +23,15 @@ HoshinoBot 的 PCR 查询插件。两项功能：**查公会**——把全服最
 
    目录名带连字符没问题：Hoshino 用 `nonebot.load_plugins`（内部是 `importlib.import_module`）加载，模块名不必是合法标识符。
 
-2. 装依赖（`requests` 给查公会；`msgpack` / `pycryptodome` / `python-dateutil` 给详细查询的游戏登录栈，`zhconv` 给排版时的繁转简）：
+2. 装依赖：
 
    ```
    pip install -r requirements.txt
    ```
 
-   即 `requests` / `msgpack` / `pycryptodome` / `python-dateutil` / `zhconv`；`hoshino` / `nonebot` 由机器人本体提供。
+   `requirements.txt` 会从 GitHub 安装 `pcr-account`（提供 `pcr_client` / `pcr_account`），再装 `requests`（查公会）与 `zhconv`（排版繁转简）。`msgpack` / `pycryptodome` / `httpx` / `loguru` 由 pcr-account 带进来；`hoshino` / `nonebot` 由机器人本体提供。
+
+   本地开发如果已经 clone 了 pcr-account，也可以用它替换 git 依赖：`pip install -e /path/to/pcr-account`。
 
 3. 在 HoshinoBot 的 `config.py` 里把 `pcr-query` 加进 `MODULES_ON`：
 
@@ -275,7 +277,7 @@ viewer_id：1  234  567  890  123
 - 角色名用游戏内简中名；昵称 / 公会名 / 签名 / 角色名 / 推图进度都过一遍「繁转简 + 敏感词过滤」（与 pcrjjc2 的旧实现同一套），昵称与签名里的换行会被压成空格。
 - 成功时不 @ 查询人，出错才 @。失败一律回 `查询出错，<原因>`：接口报错给接口的 message，其他异常给异常类型与内容，堆栈进日志。
 - 第一次有人查询时插件自己登录，**没有「登录」指令**；并发查询共用一把全局锁，不会各自登录。
-- 区服固定写 `bilibili官方服务器`（国服），不支持台服 / 其他区服。
+- **区服文案固定**：`profile/text.py` 固定写 `bilibili官方服务器`；台服不支持，渠道服虽然能登录，但区服文案仍是这一行（旧实现遗留）。
 
 ### 图片版：这一批没有
 
@@ -304,7 +306,7 @@ viewer_id：1  234  567  890  123
 ```
 
 - **`account` / `password` 必填**：B 站账号与**明文密码**，两项都非空才算已配置。只读**本插件**的 `config.json`，**不读** pcrjjc2 的 `account.json`。`account` 两端的空白会被去掉，`password` 原样使用（不 strip）。
-- **`platform` / `channel` 可以省**：默认 `2`（Android）/ `1`（B 站官服）。省略也行，写错（例如写成字符串或 `true`）也只是回退默认值，只留一条 warning。
+- **`platform` / `channel` 可以省**：`channel` 决定游戏服，`1` = B服官服，其它值 = 渠道服；`platform` 是旧 SDK 平台号，保留兼容但 pcr_client 不再使用。省略也行，写错（例如写成字符串或 `true`）也只是回退默认值 `2` / `1`，只留一条 warning。
 - **没填时**：群里直接回下面这句并 @ 查询人，**一个请求都不发**，也不用重启——填完下一条查询即可。
 
   ```
@@ -324,34 +326,23 @@ viewer_id：1  234  567  890  123
 
 ### 二次验证与过码
 
-登录偶尔会被风控打断：SDK 要求先解一道图形验证码（**二次验证**）才肯发凭据。整条链不需要服主开网页服务，也不需要公网 IP。
+登录偶尔会被风控打断：B 站 SDK 要求先解一道图形验证码（**二次验证**）才肯发凭据。这部分现在由 pcr-account 的 `pcr_client.get_access_key()` 统一处理，本插件不再注册 `/pcrval`。
 
-1. **自动过码**：把挑战交给第三方打码队列（`pcrd.tencentbot.top`），最多 5 轮；队列让等时按 `min(队列长度, 3) × 10` 秒等。解出来了，原本那次查询照常出结果，群里看不出中间发生过什么。
-2. **私聊超管兜底**：自动过码解不出（或打码服务挂了）就私聊 `SUPERUSERS` 里的**所有人**，内容是**在线**验证页面的链接：
+1. **自动过码**：pcr_client 按配置依次尝试路路、怡宝、路路公用打码。pcr-query 没有自己的过码 token 配置时，默认会尝试路路公用打码。
+2. **私聊超管兜底**：自动过码失败时，pcr_client 通过本插件注入的 notifier 私聊 `SUPERUSERS`，内容是 pcr-account 的在线验证链接。超管打开链接完成验证即可，**不需要**在本插件里回填 `validate`。
+3. **等待上限**：默认 90 秒（pcr_client 的 `CaptchaConfig.wait_seconds`）。超时后这一次查询失败，群里回 `查询出错，…`。
+4. **没人收得到链接时**：本插件的 notifier 在 `SUPERUSERS` 为空或全部私聊失败时立刻抛错，不会让查询空等。
 
-   ```
-   pcr 游戏账号登录需要验证码，请打开下面链接完成验证：
-   https://cc004.github.io/geetest/geetest.html?captcha_type=1&challenge=…&gt=…&userid=…&gs=1
-   如果链接被截断，请手动拼上这一段：?captcha_type=1&challenge=…&gt=…&userid=…&gs=1
-   解完后把第一行 validate= 后面的内容，用 /pcrval <内容> 发给我。
-   ```
-
-   浏览器打开、解完，页面上会给出 `validate=…`，取等号后面那串。
-3. **回填**：`SUPERUSERS` 里**任何一个人**都能回填，`/pcrval <validate>` 与 `pcrval <validate>` 两种写法都认。不在超管列表里、或者当时没有在等码，都**静默忽略**（群里看不到任何反应，只留一条日志）。
-4. **最长等 10 分钟**：没人回填就放弃，把「等验证码超时」当成登录失败抛给当次查询（回 `查询出错，二次验证未通过：等验证码超时（超过 600 秒没人回填 /pcrval）`）。旧实现无限等，会把整个查询功能永久钉死——这一处是有意的改良。
-
-- 等码期间别人来查询，直接回 `账号正在等验证码，请稍后再试`，不排队等锁（那把锁要等到回填才松）。
-- 超管列表为空、或者私聊全部失败时**立刻认输**，不等那 10 分钟：没人能回填，等下去只是白挂。
-- **没有本地验证页面**：不需要公网 IP、不需要在 `config.py` 里填 `IP` / `public_address`、不装 `jinja2` / `quart`。旧实现那套 `/geetest` 页面没有迁过来。
-- `challenge` / `gt` / `userid` 会进日志（无害）；`validate` 是密码级的东西，**永远不进日志**。
-- 登录失败最多试 3 次就带着可读原因抛给当次查询（回 `查询出错，登录失败：…（code=…）`）；3 次都失败只私聊超管**一条**原因（带最后一次的错误），不会连发 3 条。
+- 等码期间其他查询会排队等 `_detail_lock`，不会各自重复登录。
+- **没有本地验证页面**，也不需要 `/pcrval`；验证链接与轮询都由 pcr_account 的 `pcr_client` 提供。
+- `challenge` / `gt` / `userid` 可能进日志（无害）；`validate` 不落日志。
 
 ### 从 pcrjjc2 迁过来
 
 pcrjjc2 里的「详细查询」注册的也是 `详细查询`，两边同时注册会让 Hoshino 的重名断言直接失败（`Service name "详细查询" already exist!`，bot 起不来）。切换步骤：
 
 1. 把 `pcr-query` 加进 HoshinoBot 的 `MODULES_ON`。
-2. 摘掉 pcrjjc2 侧的「详细查询」与 `/pcrval` 注册（或让整个 pcrjjc2 不加载）。本仓库不改 pcrjjc2，按它自己的部署方式处理。
+2. 摘掉 pcrjjc2 侧的「详细查询」注册（或让整个 pcrjjc2 不加载）。本仓库不改 pcrjjc2，按它自己的部署方式处理。
 3. 让同一账号沿用**同一份设备指纹**（换指纹等于换一台手机，更容易撞风控）：
 
    ```
@@ -369,7 +360,7 @@ pcrjjc2 里的「详细查询」注册的也是 `详细查询`，两边同时注
 
 - **只有一个游戏账号**：所有详细查询共用 `config.json` 里那一组 `game` 凭据与同一套登录态，不能按群 / 按人配不同账号，也不支持多区服。
 - **uid 必须显式带**：没有绑定，也就没有「查我自己的」这种省略写法；不带 uid 只回用法示例。
-- **等码期间查询不可用**：从二次验证出现到回填（或 10 分钟超时）之间，谁都查不了，只会得到「账号正在等验证码」。
+- **等码期间查询不可用**：从二次验证出现到过码完成（或 pcr_client 的 90 秒超时）之间，其他查询会排队等锁。
 - **并存期双登录的风险**：从 pcrjjc2 切过来的那段时间，如果旧插件还开着别的登录路径（竞技场推送、会战监控），两个插件会用同一个账号、同一份指纹各自登录（两个会话）。风控后果代码里无法保证，建议尽快让旧插件不再重复登录（见「与 pcrjjc2 并存」）。
 - **只有文字版**：图片版、支援图、深域图、头像框都不在本批，`详细查询图` 当前只是文字版。
 - **账号被风控 / 封禁的风险由部署承担**：这是真机登录，凭据、设备指纹、验证码都在你这边。
@@ -394,24 +385,46 @@ pcrjjc2 里也有一个「查公会」，且注册的服务名同样是 `查公�
 
 「查公会」（公会总表缓存 + 官方工具箱接口签名）是本项目自有的实现：它最早是作者在自己维护的 pcrjjc2 插件里写的 `clan_index` 模块，迁出时只解耦了三处（配置读取、超管通知、数据库路径），其余行为与文案保持原样。实现本身与 [cc004/pcrjjc2](https://github.com/cc004/pcrjjc2) 原项目无关——那个项目只提供竞技场推送，这里的公会查询不依赖它的任何代码，仅作为参考项目提及。
 
-「详细查询」的游戏登录栈（`game/`）是从作者自己维护的 pcrjjc2 插件里整包迁过来的：`pcrclient` / `bsgamesdk` / `rsacr` / `device` / `aiorequests` 五个模块行为原样保留，只改了四件事——配置来源（`account.json` → 本站 `config.json` 的 `game` 段）、状态路径（`device.json` / `version.txt` → `~/.hoshino/pcr_query/`）、通知（`sendToAdmin` → 私聊 `SUPERUSERS`）、二次验证（旧实现的本地 `/geetest` 页面 → 自动过码 + 私聊在线链接 + `/pcrval` 回填）。
+「详细查询」的账号配置、设备指纹与文字排版来自作者自己维护的 pcrjjc2 插件；游戏协议、B 站 SDK 登录、版本自更新与 `/profile/get_profile` 的响应模型现在由 [pcr-account](https://github.com/cofedream/pcr-account) 的 `pcr_client` 提供。`game/client.py` 只保留 pcr-query 特有的三件事：单账号 `config.json`、`device.json` 持久化指纹、access_key 过期后用帐密重换。
 
 「详细查询」的文字排版（`profile/text.py`）逐字照搬旧实现的 `create_text.py`；公主骑士 RANK 换算（`profile/rank.py` + `rank_exp.csv`）与深域进度同样来自那份 pcrjjc2，其经验表源自 [azmiao/pcrjjc_tw_new](https://github.com/azmiao/pcrjjc_tw_new)（数据出自 [Expugn/priconne-diff](https://github.com/Expugn/priconne-diff)）。`rank_exp.csv` 是台服数据（上限 621 级），国服档位不同时换表即可，代码不用改；改完第一次查询就生效（按文件 mtime 重读）。
 
+## 与 pcr-account 的关系
+
+pcr-query 现在依赖 [pcr-account](https://github.com/cofedream/pcr-account) 的 `pcr_client`。它仍然只有一个账号：`config.json` 的 `game` 段，不走 `pcr_account` 的 per-QQ 账号库，也不参与 `pcr_account.runtime` 的共享单例——pcr-query 是「单账号查询插件」，不是账号绑定插件。
+
+- 需要 per-QQ 账号与共享登录的 bot 插件（kanna 等）用 `pcr_account`；
+- pcr-query 只用 `pcr_client` 的协议、B 站 SDK 登录与 `get_profile`；
+- 设备指纹仍由本插件的 `device.json` 管理，通过 `get_access_key(device=...)` 和 `BCRClient` 的请求头注入。
+
 ## 开发
 
-在仓库根目录执行（`pytest.ini` 已配好路径，换目录会收集不到）：
+依赖从仓库地址安装，不依赖同级目录：
 
-```
+```bash
+cd ~/Projects/github/pcr-query
+pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-测试不联网、不启动 bot、不碰真实的状态文件（路径全部用 `tmp_path`）。`tests/test_game_client.py` 会 import `game.pcrclient`，需要 `msgpack` / `pycryptodome` / `python-dateutil`：没装时这几条用例**跳过**，其余照常跑。用 uv 跑全量的写法（包括那几条）：
+`requirements.txt` 里的 `pcr-account @ git+https://github.com/cofedream/pcr-account.git@main` 会装 `pcr_client` 与 `pcr_account`。本地改 pcr-account 时可以用 editable 覆盖：
 
+```bash
+pip install -e ~/Projects/github/pcr-account
 ```
-uv run --with pytest --with requests --with msgpack \
-    --with pycryptodome --with python-dateutil pytest
+
+用 uv 一次性跑全量：
+
+```bash
+uv run \
+  --with-requirements requirements.txt \
+  --with pytest \
+  pytest
 ```
+
+（`--with-requirements` 会按 `requirements.txt` 里的 git 地址安装 pcr-account；本地改 pcr-account 时换成 `--with-editable ~/Projects/github/pcr-account`。）
+
+测试不联网、不启动 bot、不碰真实状态文件（路径全用 `tmp_path`）。`tests/test_game_client.py` 用 monkeypatch 替换 `get_access_key` / `BCRClient`，不需要真实账号；没有安装 `pcr_client` 时相关用例 `importorskip` 跳过。
 
 排版测试不需要 `hoshino` / `zhconv`：角色名解析与敏感词过滤都是可注入参数，测试传桩（`profile.text.generate_profile_text` 的 `name_of` / `filt`）。
 

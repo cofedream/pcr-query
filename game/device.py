@@ -59,12 +59,12 @@ def _generate() -> dict:
     name, model, gpu, os_ver = choice(_PROFILES)
     buvid = _buvid()
     return {
-        # 游戏侧请求头（pcrclient.defaultHeaders）
+        # 游戏侧请求头（pcr_client.BCRClient，由 game/client.py 覆盖）
         'DEVICE-ID': token_hex(16),
         'DEVICE-NAME': name,
         'GRAPHICS-DEVICE-NAME': gpu,
         'PLATFORM-OS-VERSION': os_ver,
-        # SDK 侧请求体（bsgamesdk 的 modolrsa / modollogin / modolcaptch）
+        # SDK 侧请求体（pcr_client.get_access_key(device=...)）
         'sdk': {
             'imei': _imei(),
             'udid': b64encode(urandom(23)).decode(),
@@ -111,9 +111,3 @@ def configure(state_dir_path) -> dict:
     device_config = target
     IDENTITY = load()
     return IDENTITY
-
-
-def apply_sdk(data: dict) -> dict:
-    '''把设备指纹写进 SDK 登录请求体（就地修改并返回）。'''
-    data.update(IDENTITY.get('sdk') or {})
-    return data

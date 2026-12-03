@@ -25,8 +25,7 @@ from hoshino import Service, priv
 from .clan import bili_api, window
 from .clan.bili_api import ClanApiError
 from .clan.store import ClanIndexStore
-from .game import make_captcha_verifier, make_client
-from .game.captcha import ValidateSlot, parse_validate
+from .game import make_client
 from .game.config import DEFAULT_CONFIG_PATH, load_game_config
 from .profile.text import generate_profile_text
 
@@ -365,7 +364,6 @@ async def refresh_clan_index_scheduled():
 
 detail_help = '''
 [详细查询 <uid>] 查询账号详细状态（文字版，含深域 / 公主骑士）
-[pcrval <validate>] 超管：回填二次验证结果
 '''.strip()
 
 sv_detail = Service('详细查询', help_=detail_help, bundle='pcr查询')
@@ -374,27 +372,27 @@ USAGE = '用法：详细查询 <13位uid>\n例如：详细查询 1234567890123'
 IMAGE_FALLBACK = '（图片版还没迁进来，先给你文字版）'
 UNCONFIGURED = ('还没有配置游戏账号：请在 config.json 的 game 段填 '
                 'account 与 password，填好后再查一次即可')
-VALIDATING = '账号正在等验证码，请稍后再试'
 
 # 登录与请求共用一把锁：并发查询各自登录会互相顶掉登录态，还更容易撞风控。
 _detail_lock = asyncio.Lock()
 _detail_client = None
 _detail_key = None
-# 等超管回填 validate 的槽位。登录流程与 /pcrval 指令都碰它：登录那边等，
-# 指令这边填；等码期间别的查询看它的 waiting 直接失败，不去排队等锁。
-_captcha_slot = ValidateSlot()
 
 
 async def _notify_superusers(text):
-    '''私聊所有超管，返**成功发出去的条数**（0 = 没人收得到）。
-
-    过码链靠这个返回值决定要不要等回填：0 就不要等了，没人能回。
-    '''
+    '''私聊所有超管，返**成功发出去的条数**（0 = 没人收得到）。'''
     qqs = list(getattr(hoshino.config, 'SUPERUSERS', None) or ())
     if not qqs:
         sv_detail.logger.warning(f'没有配置超级管理员（SUPERUSERS），无法私聊：{text}')
         return 0
     return await _send_private(qqs, text)
+
+
+async def _notify_captcha(qq_id, message):
+    '''pcr_client 的过码通知：没人收得到就立刻失败，不要空等。'''
+    sent = await _notify_superusers(message)
+    if sent == 0:
+        raise RuntimeError('没有可用的超管私聊，无法发送过码链接')
 
 
 def _ensure_client(cfg):
@@ -404,10 +402,8 @@ def _ensure_client(cfg):
     if _detail_client is None or _detail_key != key:
         _detail_client = make_client(
             cfg['account'], cfg['password'], cfg['platform'], cfg['channel'],
-            notify=_notify_superusers,
-            # 过码链与 /pcrval 共用同一个槽位：谁在建客户端都得是这一个
-            captcha_verifier=make_captcha_verifier(
-                _notify_superusers, _captcha_slot, log=sv_detail.logger.info))
+            notify=_notify_captcha,
+        )
         _detail_key = key
     return _detail_client
 
@@ -416,10 +412,7 @@ async def _fetch_profile(cfg, viewer_id):
     '''未登录则先登录，然后取一份 get_profile；全局串行化。'''
     async with _detail_lock:
         client = _ensure_client(cfg)
-        while client.shouldLogin:
-            await client.login()
-        return await client.callapi('/profile/get_profile',
-                                    {'target_viewer_id': int(viewer_id)})
+        return await client.get_profile(viewer_id)
 
 
 @sv_detail.on_rex(r'^详细查询(图)? ?(\d{13})?$')
@@ -440,16 +433,12 @@ async def query_profile(bot, ev):
     if not cfg['configured']:
         await bot.finish(ev, UNCONFIGURED, at_sender=True)
 
-    # 正在等验证码：立刻告诉来问的人，别排队等锁（那把锁要等到超管回填才松开）
-    if _captcha_slot.waiting:
-        await bot.finish(ev, VALIDATING, at_sender=True)
-
     try:
         data = await _fetch_profile(cfg, viewer_id)
     except Exception as e:
         try:
             from .game import ApiException
-        except ImportError:  # 缺 msgpack 等依赖时取不到，当普通异常处理
+        except ImportError:  # 缺 pcr_client 依赖时取不到，当普通异常处理
             ApiException = None
         if ApiException is not None and isinstance(e, ApiException):
             sv_detail.logger.warning(f'详细查询 {viewer_id} 接口报错：{e}')
@@ -462,29 +451,3 @@ async def query_profile(bot, ev):
     msg = f'\n{IMAGE_FALLBACK}\n{body}' if want_image else f'\n{body}'
     # 查询成功不 @ 查询人，只有出错才提醒
     await bot.finish(ev, msg)
-
-
-@sv_detail.on_rex(r'^/?pcrval')
-async def fill_in_validate(bot, ev):
-    '''超管回填二次验证的 validate（`/pcrval xxxx` 与 `pcrval xxxx` 都认）。
-
-    不是超管就**静默忽略**：群里谁都能看到消息，不能把凭据流程演给人看。
-    没有在等码时也静默忽略，只留一条日志 —— 多半是上一次已经超时放弃了。
-    '''
-    qq = ev['user_id']
-    if not priv.check_priv(ev, priv.SUPERUSER):
-        sv_detail.logger.info(f'非超管 {qq} 发了 /pcrval，已忽略')
-        return
-
-    validate = parse_validate(ev.message.extract_plain_text())
-    if validate is None:
-        sv_detail.logger.info(f'超管 {qq} 发的 /pcrval 里没有 validate，已忽略')
-        return
-
-    if not _captcha_slot.offer(validate):
-        sv_detail.logger.info(f'当前没有在等验证码，忽略超管 {qq} 的回填')
-        return
-
-    # validate 是密码级的东西：只记长度，绝不记内容
-    sv_detail.logger.info(
-        f'超管 {qq} 回填了验证码（{len(validate)} 字符），登录继续')

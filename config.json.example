@@ -4,7 +4,7 @@
         "sessdata": ""
     },
     "game": {
-        "_comment": "详细查询用的游戏账号。account / password 必填（B 站账号密码），platform / channel 可省（默认 2 / 1）。密码明文存在这里，该文件已在 .gitignore 里；设备指纹与游戏版本自动落到 ~/.hoshino/pcr_query/。",
+        "_comment": "详细查询用的游戏账号。account / password 必填（B 站账号密码）；channel 决定游戏服：1 = B服官服，其它 = 渠道服；platform 是旧字段，保留兼容但 pcr_client 不再使用。密码明文存在这里，该文件已在 .gitignore 里；设备指纹与游戏版本自动落到 ~/.hoshino/pcr_query/。",
         "account": "",
         "password": "",
         "platform": 2,

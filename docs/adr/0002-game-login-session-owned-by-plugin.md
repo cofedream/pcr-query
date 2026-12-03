@@ -1,6 +1,6 @@
 # 游戏登录态由本插件独占，整套登录栈随插件迁入
 
-Status: accepted
+Status: superseded by [ADR-0003](0003-use-pcr-account-pcr-client.md)
 
 「详细查询」的每一个字段都只能从 `/profile/get_profile` 拿，而这个接口要求先走一遍 B 站 SDK 登录、带一套固定的**设备指纹**、必要时还要过**二次验证**。因此本插件不共享、也不代借别人的登录态，而是把 `pcrclient` / `bsgamesdk` / `rsacr` / `device` / `aiorequests` 整套登录栈收进 `game/` 子包，**登录态由本插件独占**：凭据来自自己的 `config.json`，运行时状态（设备指纹、游戏版本）落在 `~/.hoshino/pcr_query/`，登录、重登、过码都在本插件的查询路径里自己管。
 

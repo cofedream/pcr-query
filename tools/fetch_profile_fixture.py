@@ -10,8 +10,7 @@ tests/fixtures/profile.json 是照旧实现的读者代码手写的**样本**。
 用法（仓库根目录，脚本自己把仓库根塞进 sys.path）：
 
     python tools/fetch_profile_fixture.py 1234567890123
-    uv run --with requests --with msgpack --with pycryptodome \\
-        --with python-dateutil \\
+    uv run --with-requirements requirements.txt --with pytest \
         python tools/fetch_profile_fixture.py 1234567890123
     # 顺带把文字版打出来，方便肉眼比对
     python tools/fetch_profile_fixture.py 1234567890123 --print
@@ -44,9 +43,10 @@ def _usage():
     print(f'凭据读自 {DEFAULT_CONFIG_PATH} 的 game 段')
 
 
-async def _notify(message):
-    '''登录出问题时打一行就够，脚本不需要私聊谁。'''
+async def _notify(qq_id, message):
+    '''脚本不处理二次验证：打一行并立刻失败，别让抓 fixture 空等。'''
     print(f'pcr_query: {message}')
+    raise RuntimeError('抓 fixture 的脚本不处理二次验证，请先在 bot 里查一次')
 
 
 async def fetch_profile(viewer_id, config_path=DEFAULT_CONFIG_PATH):
@@ -57,10 +57,7 @@ async def fetch_profile(viewer_id, config_path=DEFAULT_CONFIG_PATH):
 
     client = make_client(cfg['account'], cfg['password'],
                          cfg['platform'], cfg['channel'], notify=_notify)
-    while client.shouldLogin:
-        await client.login()
-    return await client.callapi('/profile/get_profile',
-                                {'target_viewer_id': int(viewer_id)})
+    return await client.get_profile(viewer_id)
 
 
 def write_fixture(data, path=FIXTURE_PATH):
