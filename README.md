@@ -33,6 +33,8 @@ HoshinoBot 的 PCR 查询插件。两项功能：**查公会**——把全服最
 
    本地开发如果已经 clone 了 pcr-account，也可以用它替换 git 依赖：`pip install -e /path/to/pcr-account`。
 
+   > 已经装过 pcr-account 的，升级时用 `pip install -U --force-reinstall -r requirements.txt`。依赖写的是 `@main`，如果本地版本号没变，pip 可能认为已经满足而不去拉新提交。
+
 3. 在 HoshinoBot 的 `config.py` 里把 `pcr-query` 加进 `MODULES_ON`：
 
    ```python
