@@ -27,6 +27,7 @@ from .clan.bili_api import ClanApiError
 from .clan.store import ClanIndexStore
 from .game import make_client
 from .game.config import DEFAULT_CONFIG_PATH, load_game_config
+from .profile.message import image_message, text_message
 from .profile.text import generate_profile_text
 
 sv_help = '''
@@ -360,18 +361,24 @@ async def refresh_clan_index_scheduled():
 # 本插件没有绑定、也没有「登录」指令：凭据来自 config.json 的 game 段，第一次
 # 有人查询时自己登录。登录栈与排版在 game/ 与 profile/ 两个包里（都不 import
 # hoshino），这里只管指令边界、全局锁，以及把异常翻成人话。
+#
+# 图片版（profile/card.py）依赖 Pillow，全部延迟 import：没装游戏 / 图片依赖时
+# 「查公会」与文字版照常可用。
 # ---------------------------------------------------------------------------
 
 detail_help = '''
-[详细查询 <uid>] 查询账号详细状态（文字版，含深域 / 公主骑士）
+[详细查询 <uid>] 查询账号详细状态（默认文字版，可配置为图片版）
+[详细查询图 <uid>] 图片版：资料卡 + 支援图 + 深域图
+[详细查询文字 <uid>] 强制文字版
 '''.strip()
 
 sv_detail = Service('详细查询', help_=detail_help, bundle='pcr查询')
 
 USAGE = '用法：详细查询 <13位uid>\n例如：详细查询 1234567890123'
-IMAGE_FALLBACK = '（图片版还没迁进来，先给你文字版）'
 UNCONFIGURED = ('还没有配置游戏账号：请在 config.json 的 game 段填 '
                 'account 与 password，填好后再查一次即可')
+IMAGE_DEPENDENCY = ('查询出错，图片版需要 Pillow，'
+                    '请先安装 requirements.txt 里的依赖')
 
 # 登录与请求共用一把锁：并发查询各自登录会互相顶掉登录态，还更容易撞风控。
 _detail_lock = asyncio.Lock()
@@ -415,23 +422,73 @@ async def _fetch_profile(cfg, viewer_id):
         return await client.get_profile(viewer_id)
 
 
-@sv_detail.on_rex(r'^详细查询(图)? ?(\d{13})?$')
+def _detail_mode():
+    '''config.json 的 detail_query_mode；坏值回退文字版并留 warning。'''
+    from .profile.mode import load_detail_mode
+    return load_detail_mode(warn=sv_detail.logger.warning)
+
+
+def _image_segment(image):
+    '''PIL Image -> 一条可以直接发出去的消息段（base64，不落盘）。'''
+    from hoshino.typing import MessageSegment
+    from hoshino.util import pic2b64
+    return str(MessageSegment.image(pic2b64(image)))
+
+
+async def _finish_with_images(bot, ev, data, viewer_id):
+    '''生成并发送 2–3 张图；失败给可读原因，深域图失败只写日志。'''
+    try:
+        from .profile.card import generate_profile_images
+    except ImportError:
+        sv_detail.logger.exception('图片版依赖缺失（Pillow）')
+        await bot.finish(ev, IMAGE_DEPENDENCY, at_sender=True)
+        return
+
+    try:
+        images = await generate_profile_images(data)
+    except Exception as e:
+        sv_detail.logger.exception(
+            f'详细查询 {viewer_id} 图片生成失败：{type(e).__name__} {e}')
+        await bot.finish(
+            ev, f'查询出错，图片生成失败：{type(e).__name__} {e}',
+            at_sender=True)
+        return
+
+    try:
+        segments = [_image_segment(image) for image in images]
+    except Exception as e:
+        sv_detail.logger.exception(
+            f'详细查询 {viewer_id} 图片编码失败：{type(e).__name__} {e}')
+        await bot.finish(
+            ev, f'查询出错，图片编码失败：{type(e).__name__} {e}',
+            at_sender=True)
+        return
+
+    # 查询成功不 @ 查询人，只有出错才提醒。图片段之间不插换行：
+    # 每张图是独立的消息段，额外的 \n 只会多出一行空白。
+    await bot.finish(ev, image_message(segments))
+
+
+@sv_detail.on_rex(r'^详细查询(图|文字)? ?(\d{13})?$')
 async def query_profile(bot, ev):
     '''详细查询：一律显式带 13 位 viewer_id，没有绑定这回事。
 
+    后缀优先级：`图` / `文字` > config.json 的 detail_query_mode > 文字。
     非 13 位的输入（`详细查询 123`、`详细查询 abc`）正则本来就不匹配，
     静默无响应 —— 与旧实现一致，别在这里加兜底回复。
     '''
     match = ev['match']
-    want_image = match.group(1) is not None
+    suffix = match.group(1)
     viewer_id = match.group(2)
 
     if viewer_id is None:
         await bot.finish(ev, USAGE)
+        return
 
     cfg = load_game_config(warn=sv_detail.logger.warning)
     if not cfg['configured']:
         await bot.finish(ev, UNCONFIGURED, at_sender=True)
+        return
 
     try:
         data = await _fetch_profile(cfg, viewer_id)
@@ -443,11 +500,31 @@ async def query_profile(bot, ev):
         if ApiException is not None and isinstance(e, ApiException):
             sv_detail.logger.warning(f'详细查询 {viewer_id} 接口报错：{e}')
             await bot.finish(ev, f'查询出错，{e}', at_sender=True)
+            return
         sv_detail.logger.exception(
             f'详细查询 {viewer_id} 失败：{type(e).__name__} {e}')
         await bot.finish(ev, f'查询出错，{type(e).__name__} {e}', at_sender=True)
+        return
 
-    body = generate_profile_text(data)
-    msg = f'\n{IMAGE_FALLBACK}\n{body}' if want_image else f'\n{body}'
-    # 查询成功不 @ 查询人，只有出错才提醒
-    await bot.finish(ev, msg)
+    if suffix == '图':
+        mode = 'image'
+    elif suffix == '文字':
+        mode = 'text'
+    else:
+        mode = _detail_mode()
+
+    if mode == 'text':
+        try:
+            body = generate_profile_text(data)
+        except Exception as e:  # 排版兜底：图片版有同样的错误边界
+            sv_detail.logger.exception(
+                f'详细查询 {viewer_id} 文字版生成失败：{type(e).__name__} {e}')
+            await bot.finish(
+                ev, f'查询出错，文字版生成失败：{type(e).__name__} {e}',
+                at_sender=True)
+            return
+        # 正文首尾不留空行；段落之间的空行由排版层负责，保留。
+        await bot.finish(ev, text_message(body))
+        return
+
+    await _finish_with_images(bot, ev, data, viewer_id)

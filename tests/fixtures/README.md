@@ -10,6 +10,9 @@
   `{talent_id, clear_count}` 的字典列表、支援位元素带 `position` 与 `unit_data`
   （`unit_data` 里的 `id` 是 6 位网络 id，前四位才是角色 id）。
 
+`tests/test_card.py` 也用同一份 fixture 渲染三张图，但它只断言尺寸与降级
+行为，不逐像素比对；换真实响应后图片用例不会红。
+
 有真实账号的机器上跑一次
 
 ```

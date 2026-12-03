@@ -1,4 +1,6 @@
 {
+    "_comment": "detail_query_mode 决定「详细查询」不带后缀时出文字还是图片：text = 文字版（默认），image = 图片版；「详细查询图」/「详细查询文字」可临时覆盖。",
+    "detail_query_mode": "text",
     "clan_index": {
         "_comment": "sessdata 填 SESSDATA 原始值（不要自己 urlencode，本插件负责编码）：浏览器登录 https://game.bilibili.com/tool/pcr/ 后从 Cookie 复制；留空则不同步公会总表。会战期间每天 05:10 自动刷新一次，时刻不可配。",
         "sessdata": ""

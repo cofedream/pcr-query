@@ -53,7 +53,7 @@ _NEWLINES = re.compile(r'\r\n|\r|\n')
 # 默认实现：延迟导入，别让 hoshino / zhconv 变成 import 时就要求的东西
 # ---------------------------------------------------------------------------
 
-def _default_name_of(raw):
+def default_name_of(raw):
     '''默认角色名解析：网络 id 前四位是角色 id，名字取自 hoshino 的角色表。
 
     `...` 是本插件包的上一层（hoshino.modules），所以本模块必须待在插件包
@@ -61,12 +61,12 @@ def _default_name_of(raw):
     '''
     try:
         from ...priconne import chara
-        return chara.fromid(_unit_id(raw)).name
+        return chara.fromid(unit_id(raw)).name
     except Exception:
         return '未知角色'
 
 
-def _default_filt(value):
+def default_filt(value):
     '''默认过滤：繁体转简体 + 敏感词过滤（与图片版一致）。'''
     import zhconv
     from hoshino import util
@@ -77,7 +77,7 @@ def _default_filt(value):
 # 取字段：所有「拿不到就降级」的规矩都收在这里
 # ---------------------------------------------------------------------------
 
-def _text(value, filt) -> str:
+def text_line(value, filt) -> str:
     '''任意字段 -> 单行字符串；None 当没有，换行压成空格。'''
     if value is None:
         return ''
@@ -104,26 +104,26 @@ def _ts(value, fmt: str = '%Y/%m/%d %H:%M:%S') -> str:
         return '未知'
 
 
-def _unit_id(raw) -> int:
+def unit_id(raw) -> int:
     '''网络数据里的角色 id 形如 100131，取前四位是 chara id'''
     return int(str(raw)[0:4])
 
 
-def _unit_name(raw, name_of, filt) -> str:
+def unit_name(raw, name_of, filt) -> str:
     try:
         name = name_of(raw)
     except Exception:
         return '未知角色'
-    return (_text(name, filt) if name is not None else '') or '未知角色'
+    return (text_line(name, filt) if name is not None else '') or '未知角色'
 
 
-def _quest_text(value, filt) -> str:
+def quest_text(value, filt) -> str:
     '''推图进度：正常形状是 [区, 关, "30-1"]，也兼容短列表与纯字符串'''
     if isinstance(value, (list, tuple)):
         if len(value) >= 3:
-            return _text(value[2], filt) or '未知'
-        return (_text(value[-1], filt) or '未知') if value else '未知'
-    return _text(value, filt) or '未知'
+            return text_line(value[2], filt) or '未知'
+        return (text_line(value[-1], filt) or '未知') if value else '未知'
+    return text_line(value, filt) or '未知'
 
 
 def talent_quest_progress(clear_count) -> str:
@@ -136,7 +136,7 @@ def talent_quest_progress(clear_count) -> str:
     return f'{area}-{quest}'
 
 
-def _support_map(data) -> dict:
+def support_map(data) -> dict:
     '''(列表名, position) -> 支援位条目；非法位置与非字典元素跳过。'''
     indexed = {}
     for key, list_name in (('friend', 'friend_support_units'),
@@ -160,10 +160,10 @@ def _support_text(item, name_of, filt) -> str:
         unit = {}
     level = _field(unit, 'unit_level', '?')
     rank = _field(unit, 'promotion_level', '?')
-    return f'{_unit_name(unit.get("id"), name_of, filt)}  Lv{level}  R{rank}'
+    return f'{unit_name(unit.get("id"), name_of, filt)}  Lv{level}  R{rank}'
 
 
-def _spaced(groups_of: int, text: str) -> str:
+def spaced(groups_of: int, text: str) -> str:
     '''从个位向前每 groups_of 位一组，避免位数不是整数倍时首组只剩一位'''
     chunks = []
     while len(text) > groups_of:
@@ -187,8 +187,8 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
     if not isinstance(data, dict):
         return '查询数据格式异常'
 
-    name_of = name_of or _default_name_of
-    filt = filt or _default_filt
+    name_of = name_of or default_name_of
+    filt = filt or default_filt
 
     user_info = data.get('user_info')
     if not isinstance(user_info, dict):
@@ -198,12 +198,12 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
         quest_info = {}
 
     lines = []
-    lines.append(f'昵称：{_text(user_info.get("user_name"), filt) or "未知"}  '
+    lines.append(f'昵称：{text_line(user_info.get("user_name"), filt) or "未知"}  '
                  f'Lv{_field(user_info, "team_level", "?")}')
     lines.append(f'战力：{_field(user_info, "total_power", "?")}')
-    lines.append(f'公会：{_text(data.get("clan_name") or "无", filt)}')
+    lines.append(f'公会：{text_line(data.get("clan_name") or "无", filt)}')
 
-    comment = _text(user_info.get('user_comment') or '', filt)
+    comment = text_line(user_info.get('user_comment') or '', filt)
     if comment:
         lines.append(f'签名：{comment}')
 
@@ -211,7 +211,7 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
     if not isinstance(favorite, dict):
         favorite = {}
     if favorite.get('id'):
-        lines.append(f'看板角色：{_unit_name(favorite.get("id"), name_of, filt)}')
+        lines.append(f'看板角色：{unit_name(favorite.get("id"), name_of, filt)}')
 
     lines.append(f'最后登录：{_ts(user_info.get("last_login_time"))}')
     lines.append(f'区服：{server_name}')
@@ -220,9 +220,9 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
     lines.append('【冒险】')
     lines.append(
         '主线：N {normal} / H {hard} / VH {very_hard}'.format(
-            normal=_quest_text(quest_info.get('normal_quest'), filt),
-            hard=_quest_text(quest_info.get('hard_quest'), filt),
-            very_hard=_quest_text(quest_info.get('very_hard_quest'), filt),
+            normal=quest_text(quest_info.get('normal_quest'), filt),
+            hard=quest_text(quest_info.get('hard_quest'), filt),
+            very_hard=quest_text(quest_info.get('very_hard_quest'), filt),
         )
     )
     lines.append(
@@ -247,7 +247,7 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
         f'{_ts(user_info.get("grand_arena_time"), "%Y/%m/%d")}'
     )
 
-    support = _support_map(data)
+    support = support_map(data)
     lines.append('')
     lines.append('【支援】')
     for key, position, label in SUPPORT_SLOTS:
@@ -281,6 +281,6 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
     viewer_id = user_info.get('viewer_id')
     if viewer_id:
         lines.append('')
-        lines.append(f'viewer_id：{_spaced(3, str(viewer_id))}')
+        lines.append(f'viewer_id：{spaced(3, str(viewer_id))}')
 
     return '\n'.join(lines)

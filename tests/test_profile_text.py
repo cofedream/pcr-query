@@ -102,6 +102,15 @@ def test_full_response_renders_every_section_in_order():
     ])
 
 
+def test_output_has_no_blank_lines_at_the_edges():
+    '''排版层只负责段落之间的空行，首尾交给消息层处理，这里也不多留。'''
+    body = _render(_sample())
+
+    assert body == body.strip('\r\n')
+    assert body.split('\n')[0] == '昵称：布丁  Lv203'
+    assert body.split('\n')[-1] == 'viewer_id：1  234  567  890  123'
+
+
 def test_unknown_fields_do_not_leak_into_the_output():
     data = _sample()
     data['user_info']['something_new'] = 'x'
