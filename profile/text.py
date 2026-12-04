@@ -5,24 +5,37 @@
 推图进度的形状兼容、区服名，全部照搬旧实现（pcrjjc2 的 create_text.py）：
 迁移对群友应当是无感的，同一份响应排出来的字必须一模一样。
 
-两个**可注入**参数，默认实现都延迟导入，所以本模块的 import 只用标准库、
+三个**可注入**参数，默认实现都延迟导入，所以本模块的 import 只用标准库、
 pytest 不装 hoshino / zhconv 也能跑：
 
-    name_of(raw)  响应里的网络角色 id（形如 100131）-> 角色名；
-                  默认走 hoshino 的 priconne 角色表，取不到给「未知角色」
-    filt(text)    昵称 / 公会名 / 签名 / 角色名 / 推图进度都要过它；
-                  默认是「繁转简 + 敏感词过滤」
+    name_of(raw)    响应里的网络角色 id（形如 100131）-> 角色名；
+                    默认先查随包的国服官译表（`profile/chara_names.csv`），
+                    查不到回落星乃的角色表，两处都没有给「未知角色」
+    filt(text)      昵称 / 公会名 / 签名 / 推图进度都要过它；
+                    默认是「繁转简 + 敏感词过滤」。只接**用户填的**文本
+    name_filt(name) 角色名单独一条过滤；默认原样返回（见下）
+
+角色名**不过敏感词**：名字来自本地角色表，不是任何人的输入。hoshino 的敏感词表里
+有单字「日」「插」，过一遍就会把 `日和` 打成 `*和`、`碧(插班生)` 打成 `碧(*班生)`、
+「夏日」系列 31 个名字打成 `(夏*)`。旧实现的图片版也是这么分的：`create_img.py`
+里只有昵称 / 公会名 / 签名接 `util.filt_message`。
+
+角色名也**不做繁转简**：角色表的第 0 项按约定就是「台服官译简体」，已经是简体，
+再转一次只会在 `栞` 上出错 —— zhconv 把它转成 `刊`。
 
 降级规则：字段缺失 / None / 空串 -> 文本类「未知」、数字类「?」、时间「未知」，
 绝不抛异常。接口加字段、减字段都不该让查询挂掉。
 
-与旧实现的两处有意差异（都只在旧实现会出丑的输入上体现）：
+与旧实现的几处有意差异（都只在旧实现会出丑的输入上体现）：
 - 昵称 / 签名里的换行压成空格：否则一条消息能被伪造出整段【冒险】；
-- 公主骑士经验不是数字时按 0 处理：旧实现 int() 会把这整次查询炸掉。
+- 公主骑士经验不是数字时按 0 处理：旧实现 int() 会把这整次查询炸掉；
+- 角色名不再过敏感词（本仓库迁移时多套的一层）、也不再繁转简（旧实现会把
+  `栞` 写成 `刊`）。
 '''
 import re
 import time
 
+from .names import chara_name
 from .rank import query_knight_exp_rank
 
 server_name = 'bilibili官方服务器'
@@ -54,23 +67,57 @@ _NEWLINES = re.compile(r'\r\n|\r|\n')
 # ---------------------------------------------------------------------------
 
 def default_name_of(raw):
-    '''默认角色名解析：网络 id 前四位是角色 id，名字取自 hoshino 的角色表。
+    '''默认角色名解析：网络 id 前四位是角色 id，先查随包的国服官译表。
 
-    `...` 是本插件包的上一层（hoshino.modules），所以本模块必须待在插件包
-    下一层 —— 挪位置的话这个导入会先失效，测试里注入 name_of 不受影响。
+    两层来源：
+
+    1. `profile/chara_names.csv`（`profile.names.chara_name`）—— 从游戏
+       `master.db` 的 `unit_data.unit_name` 抽出来的**国服官译**：`日和莉`、
+       `未奏希`、`香澄`、`凯露`。由 `tools/gen_chara_names.py` 生成，新角色
+       上线后重跑一次即可。
+    2. 回落到星乃本体的角色表：`hoshino/modules/priconne/_pcr_data.py` 的
+       `CHARA_NAME[id][0]`（星乃每天 5 点从 Ice9Coffee/LandosolRoster 更新）。
+       那一项是**台服**官译（`日和`、`禊`、`霞`），只在新角色还没进 CSV 时用。
+
+    两处都查不到给「未知角色」。`...` 是本插件包的上一层（hoshino.modules），
+    所以本模块必须待在插件包下一层 —— 挪位置的话这个导入会先失效；测试与
+    「没装 hoshino」的部署只用第 1 层，不受影响。
     '''
     try:
+        chara_id = unit_id(raw)
+    except (TypeError, ValueError):
+        return '未知角色'
+
+    name = chara_name(chara_id)
+    if name:
+        return name
+
+    try:
         from ...priconne import chara
-        return chara.fromid(unit_id(raw)).name
+        return chara.fromid(chara_id).name
     except Exception:
         return '未知角色'
 
 
 def default_filt(value):
-    '''默认过滤：繁体转简体 + 敏感词过滤（与图片版一致）。'''
+    '''默认过滤：繁体转简体 + 敏感词过滤（昵称 / 公会名 / 签名 / 推图进度）。
+
+    只接**用户填的**文本。角色名别走它：敏感词表里有单字「日」/「插」，
+    会把官方名打成 `*和`、`碧(*班生)`。
+    '''
     import zhconv
     from hoshino import util
     return util.filt_message(zhconv.convert(str(value), 'zh-hans'))
+
+
+def default_name_filt(value):
+    '''角色名的默认过滤：**原样返回**，既不繁转简，也不过敏感词。
+
+    不过敏感词的理由见模块头。不繁转简的理由：角色表的第 0 项本来就是
+    「台服官译简体」，已经是简体了，再转一次只会在 `栞` 上出错 —— zhconv 把
+    它转成 `刊`，连带 `栞(魔法少女)`、`初音&栞` 一起变成「刊」。
+    '''
+    return str(value)
 
 
 # ---------------------------------------------------------------------------
@@ -109,12 +156,16 @@ def unit_id(raw) -> int:
     return int(str(raw)[0:4])
 
 
-def unit_name(raw, name_of, filt) -> str:
+def unit_name(raw, name_of, name_filt) -> str:
+    '''角色 id -> 名字；解析失败给「未知角色」。
+
+    名字只过 ``name_filt``（默认原样返回），不接敏感词 / 繁转简的 ``filt``。
+    '''
     try:
         name = name_of(raw)
     except Exception:
         return '未知角色'
-    return (text_line(name, filt) if name is not None else '') or '未知角色'
+    return (text_line(name, name_filt) if name is not None else '') or '未知角色'
 
 
 def quest_text(value, filt) -> str:
@@ -152,7 +203,7 @@ def support_map(data) -> dict:
     return indexed
 
 
-def _support_text(item, name_of, filt) -> str:
+def _support_text(item, name_of, name_filt) -> str:
     if not item:
         return '未设置'
     unit = item.get('unit_data')
@@ -160,7 +211,8 @@ def _support_text(item, name_of, filt) -> str:
         unit = {}
     level = _field(unit, 'unit_level', '?')
     rank = _field(unit, 'promotion_level', '?')
-    return f'{unit_name(unit.get("id"), name_of, filt)}  Lv{level}  R{rank}'
+    return (f'{unit_name(unit.get("id"), name_of, name_filt)}  '
+            f'Lv{level}  R{rank}')
 
 
 def spaced(groups_of: int, text: str) -> str:
@@ -178,10 +230,12 @@ def spaced(groups_of: int, text: str) -> str:
 # 排版
 # ---------------------------------------------------------------------------
 
-def generate_profile_text(data, name_of=None, filt=None) -> str:
+def generate_profile_text(data, name_of=None, filt=None,
+                          name_filt=None) -> str:
     '''/profile/get_profile 的返回值 -> 完整账号详情文本。
 
-    name_of / filt 见模块头的说明；不传就用默认实现（延迟导入 hoshino 那一套）。
+    name_of / filt / name_filt 见模块头的说明；不传就用默认实现（延迟导入
+    hoshino 那一套）。name_filt 只作用于角色名，默认原样返回。
     非 dict（接口抽风返回列表、字符串、None）时给一句可读的说明而不是异常。
     '''
     if not isinstance(data, dict):
@@ -189,6 +243,7 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
 
     name_of = name_of or default_name_of
     filt = filt or default_filt
+    name_filt = name_filt or default_name_filt
 
     user_info = data.get('user_info')
     if not isinstance(user_info, dict):
@@ -211,7 +266,8 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
     if not isinstance(favorite, dict):
         favorite = {}
     if favorite.get('id'):
-        lines.append(f'看板角色：{unit_name(favorite.get("id"), name_of, filt)}')
+        name = unit_name(favorite.get("id"), name_of, name_filt)
+        lines.append(f'看板角色：{name}')
 
     lines.append(f'最后登录：{_ts(user_info.get("last_login_time"))}')
     lines.append(f'区服：{server_name}')
@@ -252,7 +308,7 @@ def generate_profile_text(data, name_of=None, filt=None) -> str:
     lines.append('【支援】')
     for key, position, label in SUPPORT_SLOTS:
         item = support.get((key, position))
-        lines.append(f'{label}：{_support_text(item, name_of, filt)}')
+        lines.append(f'{label}：{_support_text(item, name_of, name_filt)}')
 
     talent_quest = quest_info.get('talent_quest')
     if not isinstance(talent_quest, (list, tuple)):

@@ -27,9 +27,9 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from .paths import ASSETS_DIR, FONT_PATH, FRAME_PATH, TALENT_DIR
 from .rank import query_knight_exp_rank
-from .text import (default_filt, default_name_of, quest_text, server_name,
-                   spaced, support_map, talent_quest_progress, text_line,
-                   unit_id, unit_name)
+from .text import (default_filt, default_name_filt, default_name_of,
+                   quest_text, server_name, spaced, support_map,
+                   talent_quest_progress, text_line, unit_id, unit_name)
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +285,7 @@ def render_info_card(data, avatars=None,
 # ---------------------------------------------------------------------------
 
 def _render_support_slot(im, item, bbox, frame_img, avatars,
-                         name_of, filt) -> None:
+                         name_of, name_filt) -> None:
     unit = item.get('unit_data')
     unit = unit if isinstance(unit, dict) else {}
 
@@ -296,7 +296,7 @@ def _render_support_slot(im, item, bbox, frame_img, avatars,
     draw = ImageDraw.Draw(slot)
     rgb = ImageColor.getrgb('#4e4e4e')
     font = _font(30)
-    draw.text((167, 36.86), unit_name(unit.get('id'), name_of, filt),
+    draw.text((167, 36.86), unit_name(unit.get('id'), name_of, name_filt),
               font=font, fill=rgb)
     draw.text((340, 101.8), str(_value(unit, 'unit_level')),
               font=font, fill=rgb)
@@ -306,12 +306,17 @@ def _render_support_slot(im, item, bbox, frame_img, avatars,
 
 
 def render_support_card(data, avatars=None,
-                        name_of=None, filt=None) -> Image.Image:
-    '''支援界面（1902×830）：好友 1–2、地下城 1–2、战队 1–2。'''
+                        name_of=None, name_filt=None) -> Image.Image:
+    '''支援界面（1902×830）：好友 1–2、地下城 1–2、战队 1–2。
+
+    图上只有角色名和等级 / 品级，没有自由文本，所以没有 ``filt`` 参数 ——
+    角色名只过 ``name_filt``。别在这里加回 ``filt``：名字不是用户输入，
+    过敏感词只会把 `日和` 打成 `*和`。
+    '''
     data = data if isinstance(data, dict) else {}
     avatars = avatars or {}
     name_of = name_of or default_name_of
-    filt = filt or default_filt
+    name_filt = name_filt or default_name_filt
 
     im = _open_asset('support.png')
     frame_img = _frame_image()
@@ -320,7 +325,8 @@ def render_support_card(data, avatars=None,
         item = support.get((key, position))
         if not item:
             continue  # 未设置：模板上留空
-        _render_support_slot(im, item, bbox, frame_img, avatars, name_of, filt)
+        _render_support_slot(im, item, bbox, frame_img, avatars,
+                             name_of, name_filt)
     return im
 
 
@@ -396,10 +402,10 @@ def render_talent_card(data):
 # 编排
 # ---------------------------------------------------------------------------
 
-def _render_all(data, avatars, name_of, filt) -> list:
+def _render_all(data, avatars, name_of, filt, name_filt) -> list:
     images = [
         render_info_card(data, avatars, name_of, filt),
-        render_support_card(data, avatars, name_of, filt),
+        render_support_card(data, avatars, name_of, name_filt),
     ]
     talent = render_talent_card(data)
     if talent is not None:
@@ -434,7 +440,8 @@ async def default_load_avatar(chara_id):
 
 
 async def generate_profile_images(data, load_avatar=None,
-                                  name_of=None, filt=None) -> list:
+                                  name_of=None, filt=None,
+                                  name_filt=None) -> list:
     '''取齐头像后生成 2–3 张图；头像失败只降级成占位，不抛异常。'''
     load_avatar = load_avatar or default_load_avatar
     chara_ids = needed_chara_ids(data)
@@ -455,4 +462,5 @@ async def generate_profile_images(data, load_avatar=None,
 
     return await asyncio.to_thread(
         _render_all, data, avatars,
-        name_of or default_name_of, filt or default_filt)
+        name_of or default_name_of, filt or default_filt,
+        name_filt or default_name_filt)

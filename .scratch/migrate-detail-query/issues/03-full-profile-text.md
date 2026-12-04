@@ -28,3 +28,45 @@
 
 - 与旧实现的三处文本层偏差登记进 spec 的「有意的行为差异」：昵称 / 签名里的换行折成空格（不让一个账号搞乱排版），`princess_knight_rank_total_exp` 非数字按 0（不让脏字段搞挂查询），响应不是 dict 时渲染 `查询数据格式异常`。
 - `viewer_id` 命名：入口的取数函数与抓 fixture 脚本里，参数与局部变量由 `uid` 改为 `viewer_id`（它指的是账号号）；对用户可见的 `用法：详细查询 <13位uid>` 与帮助里的 `<uid>` **不动**，那是 spec 规定的措辞。
+
+真机反馈修复（角色名被敏感词打残）：
+
+- 现象：`详细查询` 里 `日和` 显示成 `*和`。根因不是名字解析，是 `unit_name` 把角色名也送进了
+  `filt`（`zhconv` + `hoshino.util.filt_message`）。HoshinoBot 那份 16164 条词表里有单字
+  「日」（第 11120 行）与「插」（11306 行），DFA 命中就等长替换成 `*`。
+- 影响面（对着上游 `pcr_data` 与词表跑过）：247 个官方名里 35 个被打残 ——
+  `日和`、`日和(新年)`、`日和(公主)`、`碧(插班生)`，以及 31 个「夏日」系列（`可可萝(夏日)`→`可可萝(夏*)`）。
+  图片版走同一个 `unit_name`，支援图同样中招。
+- 顺带发现同一处的第二个坑：就算只留繁转简，`zhconv` 也会把 `栞` 转成 `刊`
+  （`栞`、`栞(魔法少女)`、`初音&栞` 等 6 条），所以角色名连繁转简也不该做 ——
+  角色表第 0 项按上游约定本来就是「台服官译简体」。
+- 决定（对应 spec 用户故事 10）：角色名单独一条可注入过滤 `name_filt`，默认**原样返回**；
+  `filt` 只留昵称 / 公会名 / 签名 / 推图进度。与旧图片实现一致（`create_img.py` 里角色名
+  不接 `util.filt_message`），且 spec 只要求昵称与签名过敏感词。
+- 测试：`test_injected_filt_is_not_applied_to_unit_names`、
+  `test_injected_name_filt_is_applied_to_unit_names_only`、
+  `test_character_names_survive_the_sensitive_word_filter`（模拟「日→*」的词表，
+  昵称里的日照样被打码、名字里的不被打）、`test_support_card_does_not_run_names_through_filt`。
+  后两条做过变异验证：把接线改回旧行为会红。
+- 文档：README 的「角色名…都过一遍繁转简 + 敏感词过滤」与「与 pcrjjc2 旧实现同一套」是错的，
+  已改；并补了名字来源与「台服译名 ≠ 国服官译」的说明。
+
+角色名改用国服官译（`profile/chara_names.csv`）：
+
+- 背景：星乃角色表第 0 项是**台服**官译（`日和`/`禊`/`霞`/`凯留`），国服官译是
+  `日和莉`/`未奏希`/`香澄`/`凯露`。用户要求显示国服官译。
+- 做法：`profile/names.py` 查随包的 `profile/chara_names.csv`（360 条，约 8KB），
+  数据从游戏 `master.db` 的 `unit_data.unit_name` 抽取（只收 `1000 < id < 1900`，
+  可持有角色号段）；查不到时回落到星乃表，两处都没有才「未知角色」。
+- 生成脚本：`tools/gen_chara_names.py --db <明文 master.db>`。注意国服客户端原始库的
+  表名/列名是哈希的（`v1_<sha256>`），社区镜像（priconne-database / priconne-diff）
+  也是这个形态，直接查不到 `unit_data`；脚本遇到这种库会报错并提示先用重命名工具
+  （peterli110/pcr-hash-table-rename）转明文。重跑会与现有 CSV **合并**，避免较旧的库
+  把表缩水。新角色上线后重跑一次，代码不用改。
+- 顺带收益：master.db 覆盖面比星乃表大（360 vs 247），星乃表里没有的新角色
+  （如 1186 涅比亚）也能出名字。
+- 测试：`tests/test_names.py`（查表、未知 id、坏输入、字符串 id）与
+  `test_default_name_resolver_prefers_bundled_cn_names` / `..._returns_unknown_...`。
+- 文档：README 的角色名一节改写为「国服官译 + 随包表 + 重跑命令」。
+
+附注：这份 CSV 生成时用的明文库来源已不可考（开发机 `/tmp/master.db`），所以重跑时需自备一份同形态的明文 `master.db`；社区公开的国服库都是哈希名形态，脚本会拒绝。

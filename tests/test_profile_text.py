@@ -4,8 +4,9 @@
 样本是 tests/fixtures/profile.json 那份**契约 fixture**（见同目录 README）：
 不是真实账号，只是把旧排版与画图模块真实读到的字段、以及读者要求的形状钉死。
 
-两个可注入参数都在这里显式传桩，所以这份测试不装 hoshino / zhconv：
-name_of 拿固定名字，filt 默认恒等（要验它生效时再单独传一个）。
+三个可注入参数都在这里显式传桩，所以这份测试不装 hoshino / zhconv：
+name_of 拿固定名字，filt 与 name_filt 默认恒等（要验它们生效时再单独传）。
+filt 管昵称 / 公会名 / 签名 / 推图进度，name_filt 只管角色名。
 
 时间字段按机器本地时区渲染（接口给的是 unix 时间戳），所以断言只咬格式；
 其余每一行都逐字比对。不联网，不 import 插件入口。
@@ -376,15 +377,71 @@ def test_name_resolver_that_raises_falls_back_to_unknown_unit():
     assert '好友1：未知角色  Lv200  R25' in lines
 
 
+def test_default_name_resolver_prefers_bundled_cn_names():
+    '''默认解析的第一层是随包的国服官译表：不装 hoshino 也能出名字。'''
+    from profile.text import default_name_of
+
+    assert default_name_of(100131) == '日和莉'
+    assert default_name_of(100401) == '未奏希'
+    assert default_name_of(107601) == '可可萝（夏日）'
+
+
+def test_default_name_resolver_returns_unknown_for_unmapped_ids():
+    from profile.text import default_name_of
+
+    assert default_name_of(999901) == '未知角色'
+    assert default_name_of('not-an-id') == '未知角色'
+    assert default_name_of(None) == '未知角色'
+
+
 def test_injected_filt_is_applied_to_every_free_text_field():
     lines = _lines(_sample(), filt=lambda value: f'[{value}]')
 
     assert lines[0] == '昵称：[布丁]  Lv203'
     assert lines[2] == '公会：[807事务所]'
     assert lines[3] == '签名：[会战期间请勿私聊]'
-    assert '看板角色：[布丁]' in lines
     assert '主线：N [48-1] / H [46-3] / VH [38-2]' in lines
-    assert '好友1：[凯露]  Lv200  R25' in lines
+
+
+def test_injected_filt_is_not_applied_to_unit_names():
+    '''角色名不是用户输入：昵称被包了括号，名字仍然原样。'''
+    lines = _lines(_sample(), filt=lambda value: f'[{value}]')
+
+    assert '看板角色：布丁' in lines
+    assert '好友1：凯露  Lv200  R25' in lines
+
+
+def test_injected_name_filt_is_applied_to_unit_names_only():
+    lines = _lines(_sample(), name_filt=lambda value: f'<{value}>',
+                   filt=lambda value: f'[{value}]')
+
+    assert '看板角色：<布丁>' in lines
+    assert '好友1：<凯露>  Lv200  R25' in lines
+    assert lines[0] == '昵称：[布丁]  Lv203'
+
+
+def test_character_names_survive_the_sensitive_word_filter():
+    '''回归：hoshino 的敏感词表里有单字「日」，`日和` 曾被吃成 `*和`。
+
+    这里把 filt 换成一个「吃掉每一个日字」的桩，模拟真实词表的行为：
+    昵称里的日该被吃，角色名里的日不该被吃。
+    '''
+    names = {1001: '日和', 1038: '栞', 1107: '碧(插班生)'}
+    data = {
+        'user_info': {'user_name': '日奈'},
+        'favorite_unit': {'id': 100131},
+        'friend_support_units': [
+            {'position': 1, 'unit_data': {'id': 103801}},
+            {'position': 2, 'unit_data': {'id': 110701}},
+        ],
+    }
+    lines = _lines(data, name_of=lambda raw: names[int(str(raw)[:4])],
+                   filt=lambda value: value.replace('日', '*'))
+
+    assert lines[0] == '昵称：*奈  Lv?'
+    assert '看板角色：日和' in lines
+    assert '好友1：栞  Lv?  R?' in lines
+    assert '好友2：碧(插班生)  Lv?  R?' in lines
 
 
 def test_injected_filt_can_blank_a_field_out():

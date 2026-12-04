@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-'''profile.card 的行为测试：三张图的尺寸、降级、头像加载与两处旧 bug 的修正。
+'''profile.card 的行为测试：三张图的尺寸、降级、头像加载与三处旧 bug 的修正。
 
-不联网：头像用内存里的纯色图，`load_avatar` 是 stub；name_of / filt 也显式传桩。
+不联网：头像用内存里的纯色图，`load_avatar` 是 stub；name_of / filt / name_filt
+也显式传桩。支援图没有自由文本，所以它只收 name_filt（角色名不过敏感词）。
 Pillow 没装时整个模块跳过（其余测试照跑）。
 '''
 import asyncio
@@ -49,7 +50,6 @@ def _avatars():
 def _render(renderer, data=None, **kwargs):
     kwargs.setdefault('avatars', _avatars())
     kwargs.setdefault('name_of', _name_of)
-    kwargs.setdefault('filt', _identity)
     return renderer(_sample() if data is None else data, **kwargs)
 
 
@@ -67,7 +67,7 @@ def test_assets_and_font_are_bundled():
 
 
 def test_info_card_size_and_mode():
-    image = _render(render_info_card)
+    image = _render(render_info_card, filt=_identity)
 
     assert image.size == (603, 1097)
     assert image.mode == 'RGBA'
@@ -119,7 +119,7 @@ def test_talent_card_skips_unknown_entries():
 def test_info_and_support_cards_survive_bad_data(data):
     assert render_info_card(data, avatars={}, filt=_identity,
                             name_of=_name_of).size == (603, 1097)
-    assert render_support_card(data, avatars={}, filt=_identity,
+    assert render_support_card(data, avatars={},
                                name_of=_name_of).size == (1902, 830)
 
 
@@ -138,8 +138,7 @@ def test_missing_avatars_use_placeholders():
 def test_invalid_support_entries_do_not_raise(items):
     data = {'friend_support_units': items, 'clan_support_units': items}
 
-    image = render_support_card(data, avatars={}, name_of=_name_of,
-                                filt=_identity)
+    image = render_support_card(data, avatars={}, name_of=_name_of)
 
     assert image.size == (1902, 830)
 
