@@ -29,11 +29,11 @@ HoshinoBot 的 PCR 查询插件。两项功能：**查公会**——把全服最
    pip install -r requirements.txt
    ```
 
-   `requirements.txt` 会从 GitHub 安装 `pcr-account`（提供 `pcr_client` / `pcr_account`），再装 `requests`（查公会）、`zhconv`（排版繁转简）与 `Pillow`（详细查询图）。`msgpack` / `pycryptodome` / `httpx` / `loguru` 由 pcr-account 带进来；`hoshino` / `nonebot` 由机器人本体提供。
+   `requirements.txt` 会从 GitHub 按 tag 安装 `pcr-account`（当前 `v0.2.0`，提供 `pcr_client` / `pcr_account`），再装 `requests`（查公会）、`zhconv`（排版繁转简）与 `Pillow`（详细查询图）。`msgpack` / `pycryptodome` / `httpx` / `loguru` 由 pcr-account 带进来；`hoshino` / `nonebot` 由机器人本体提供。
 
    本地开发如果已经 clone 了 pcr-account，也可以用它替换 git 依赖：`pip install -e /path/to/pcr-account`。
 
-   > 已经装过 pcr-account 的，升级时用 `pip install -U --force-reinstall -r requirements.txt`。依赖写的是 `@main`，如果本地版本号没变，pip 可能认为已经满足而不去拉新提交。
+   > 已经装过 pcr-account 的，升级时确认 `requirements.txt` 里的 tag 已更新，再执行 `pip install -U --force-reinstall -r requirements.txt`。不要改回 `@main`：tag 不可变，才能保证各处安装的是同一版本。
 
 3. 在 HoshinoBot 的 `config.py` 里把 `pcr-query` 加进 `MODULES_ON`：
 
@@ -448,7 +448,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-`requirements.txt` 里的 `pcr-account @ git+https://github.com/cofedream/pcr-account.git@main` 会装 `pcr_client` 与 `pcr_account`。本地改 pcr-account 时可以用 editable 覆盖：
+`requirements.txt` 里的 `pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0` 会装 `pcr_client` 与 `pcr_account`（升级时把 tag 换成新版本）。本地改 pcr-account 时可以用 editable 覆盖：
 
 ```bash
 pip install -e ~/Projects/github/pcr-account
