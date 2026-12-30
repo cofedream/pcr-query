@@ -1,6 +1,6 @@
 # 账号与游戏登录：pcr_client / pcr_account
 # 固定在发布 tag 上；升级时改成新 tag（见 README 的升级说明）。
-pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.2.0
+pcr-account @ git+https://github.com/cofedream/pcr-account.git@v0.3.3
 
 # 查公会（clan/bili_api.py）
 requests
